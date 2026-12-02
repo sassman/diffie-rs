@@ -61,10 +61,12 @@ use gpui_kit::{
     WindowBounds, deferred, div, prelude::FluentBuilder as _, px, rgb,
 };
 
+mod activities;
 mod palette;
 mod pr_picker;
 mod pull;
 mod symbols;
+use activities::Activity;
 pub use pull::Pull;
 
 mod commands {
@@ -1224,6 +1226,8 @@ pub struct ReviewApp {
     show_other_revisions: bool,
     sidebar_visible: bool,
     loading: bool,
+    /// Background work currently in flight, announced in the footer.
+    activities: Vec<Activity>,
     error: Option<SharedString>,
     /// A failed side task (a save, the whole-branch patch, a blame), said in
     /// the status bar without replacing a working diff. `error` stays
@@ -1373,6 +1377,7 @@ impl ReviewApp {
             show_other_revisions: true,
             sidebar_visible: true,
             loading: false,
+            activities: Vec::new(),
             error: None,
             notice: None,
             revision: 0,
@@ -6713,6 +6718,7 @@ impl ReviewApp {
             Some(format!("File {} of {}", index + 1, files.len()))
         });
         bar.child(div().flex_1())
+            .children(self.activity_chips())
             .when_some(position, |bar, position| bar.child(position))
     }
 }
