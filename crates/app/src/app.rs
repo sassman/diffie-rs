@@ -633,7 +633,7 @@ fn markdown_hunks(patch: &str, files: &[DiffFile]) -> HashMap<String, SharedStri
             if let Some(text) = current.as_mut()
                 && !text.is_empty()
             {
-                text.push_str("\n\n---\n\n");
+                text.push_str("\n---\n\n");
             }
             in_hunk = true;
         } else if in_hunk {
@@ -3958,7 +3958,7 @@ impl ReviewApp {
                         orphan: file.state == FileState::NotInComparison,
                         definition: None,
                         markdown: self.review.markdown_hunks.get(&file.path).cloned(),
-                        markdown_read: self.review.markdown_read.contains(&file.path),
+                        markdown_reading: self.review.markdown_read.contains(&file.path),
                         forecast: self
                             .review
                             .predicted
@@ -4043,7 +4043,7 @@ impl ReviewApp {
             ));
         }
         annotations.extend(snapshot.files.iter().filter_map(|(path, file)| {
-            (file.markdown_read && file.markdown.is_some()).then(|| {
+            (file.markdown_reading && file.markdown.is_some()).then(|| {
                 DiffAnnotation::file(SharedString::from(format!("markdown-{path}")), path.clone())
             })
         }));
@@ -6317,7 +6317,7 @@ impl ReviewApp {
                     None if annotation.position().is_none() => snapshot
                         .files
                         .get(annotation.path())
-                        .filter(|file| file.markdown_read)
+                        .filter(|file| file.markdown_reading)
                         .and_then(|file| file.markdown.as_ref())
                         .map(|markdown| {
                             TextView::markdown(
@@ -6535,7 +6535,7 @@ impl ReviewApp {
                             ),
                     )
                     .when_some(view.and_then(|view| view.markdown.as_ref()), |row, _| {
-                        let reading = view.is_some_and(|view| view.markdown_read);
+                        let reading = view.is_some_and(|view| view.markdown_reading);
                         let owner = owner.clone();
                         let markdown_path = path.clone();
                         row.child(
