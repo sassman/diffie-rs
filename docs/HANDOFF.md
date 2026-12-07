@@ -162,6 +162,7 @@ Be exact about this when you report further work.
 | Moved-code folds surviving the earlier-comments toggle (`sync_diff_files` puts them back after `set_files`; before, the toggle dropped them whenever orphan entries existed) | Compiled; not seen on screen |
 | Revision links in comments (issue #28): commits named in a comment or an answer drawn as links; a click brings the commit into a Custom scope's picks and lands on its lines; the status-bar notice for a commit outside the comparison | The rewrite rules are covered by unit tests (`revlink.rs`). Seen on macOS on 2026-12-26 through the Kit's in-process driver (`cargo build -p diffie --features gpui-kit/driver`, then `GPUI_KIT_DRIVER=socket:<path>`) on a demo repository: link colour and underline in Gruvbox Dark and Light, bare and backticked names, non-commits left as text; the click in Custom scope (picks grow, the view lands on the commit's lines, jump-back returns) and in New for me (no reload, lands mid-viewport); the notice for a commit outside the comparison with the view untouched; a typed comment box surviving a click; a link to a commit the branch gained after the window opened (the commit list grows, the view lands on its line). Not seen: the muted other-revision card, a click while a load is in flight, a merge commit (the backend lists no paths for one, so the link answers "nothing of it in this view"), Windows and Linux. Known gap: the Kit has no hook to linkify parsed text - an inline plugin swaps one whole node for one element - so the names are found in the Markdown source by `revlink.rs`, which errs towards plain text (indented text, an unclosed backtick) |
 | Kit 1.1 (`diffie-kit-1.1`): the diff pane's first frame | The first frame after the first load lays the diff body out with no width (rows and cards one character wide); the next frame is right. Seen through the driver, whose screenshots draw a frame each. Whether a visible window draws that next frame without input was not seen - the screen was locked, window capture failed |
+| Markdown read mode on changed Markdown files: the `Read` control renders each hunk's new-side content as Markdown while keeping the Diff below it, including its unchanged-line expansion controls | Hunk extraction and file-type filtering are covered by app unit tests; the window behavior was not seen on screen |
 
 ## Build, run, test
 
@@ -679,6 +680,9 @@ actually exercised):
   a worktree deletion), the current-file bar above,
   generated, unchanged-reviewed and removed files as collapsed headers, `Simple` hunk bands,
   auto-unified when the window is too narrow with the manual choice kept.
+  Changed Markdown files add a `Read` control that renders the new-side hunk
+  under the file header; the original diff remains below it, with its
+  unchanged-line expansion controls intact.
 - Comments: cards in the mockup's style with hash and line label, reaction
   chips and the smile-plus picker, and icon-only actions with tooltips -
   Edit (pencil), per-comment Copy as prompt (clipboard), Archive (box; own
