@@ -6,7 +6,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -619,6 +619,197 @@ fn changed_runs(patch: &str) -> Vec<ChangedRun> {
     runs
 }
 
+fn markdown_hunks(patch: &str, files: &[DiffFile]) -> HashMap<String, SharedString> {
+    let mut sections: Vec<Vec<Vec<(u8, String)>>> = Vec::new();
+    let mut current_file: Option<Vec<Vec<(u8, String)>>> = None;
+    let mut current_hunk: Option<Vec<(u8, String)>> = None;
+    let mut in_hunk = false;
+    for line in patch.lines() {
+        if line.starts_with("diff --git ") {
+            if let Some(hunk) = current_hunk.take()
+                && let Some(file) = current_file.as_mut()
+            {
+                file.push(hunk);
+            }
+            if let Some(file) = current_file.replace(Vec::new()) {
+                sections.push(file);
+            }
+            in_hunk = false;
+        } else if line.starts_with("@@ ") {
+            if let Some(hunk) = current_hunk.take()
+                && let Some(file) = current_file.as_mut()
+            {
+                file.push(hunk);
+            }
+            current_hunk = Some(Vec::new());
+            in_hunk = true;
+        } else if in_hunk {
+            let Some(hunk) = current_hunk.as_mut() else {
+                continue;
+            };
+            let Some(prefix) = line.as_bytes().first().copied() else {
+                continue;
+            };
+            if !matches!(prefix, b' ' | b'+' | b'-') {
+                continue;
+            }
+            hunk.push((prefix, line[1..].to_string()));
+        }
+    }
+    if let Some(hunk) = current_hunk
+        && let Some(file) = current_file.as_mut()
+    {
+        file.push(hunk);
+    }
+    if let Some(file) = current_file {
+        sections.push(file);
+    }
+
+    // Both section buffers and `DiffFile::parse` preserve patch order.
+    files
+        .iter()
+        .zip(sections)
+        .filter_map(|(file, hunks)| {
+            let extension = Path::new(file.path().as_ref())
+                .extension()?
+                .to_str()?
+                .to_ascii_lowercase();
+            if !matches!(extension.as_str(), "md" | "markdown" | "mdown" | "mdx")
+                || file.is_binary()
+                || file.modified_path().is_none()
+            {
+                return None;
+            }
+            let text = render_markdown_hunks(&hunks);
+            if text.is_empty() {
+                return None;
+            }
+            Some((file.path().to_string(), SharedString::from(text)))
+        })
+        .collect()
+}
+
+fn render_markdown_hunks(hunks: &[Vec<(u8, String)>]) -> String {
+    const CONTEXT_LINES: usize = 6;
+
+    let mut rendered = String::new();
+    for hunk in hunks {
+        let changes: Vec<usize> = hunk
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (prefix, _))| matches!(prefix, b'+' | b'-').then_some(index))
+            .collect();
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for change in changes {
+            let start = change.saturating_sub(CONTEXT_LINES);
+            let end = (change + CONTEXT_LINES + 1).min(hunk.len());
+            if let Some((_, last_end)) = ranges.last_mut()
+                && start <= *last_end
+            {
+                *last_end = (*last_end).max(end);
+            } else {
+                ranges.push((start, end));
+            }
+        }
+        for (start, end) in ranges {
+            let mut section = String::new();
+            for (prefix, line) in &hunk[start..end] {
+                if matches!(prefix, b' ' | b'+') {
+                    section.push_str(line);
+                    section.push('\n');
+                }
+            }
+            if !section.is_empty() {
+                if !rendered.is_empty() {
+                    rendered.push_str("\n\n---\n\n");
+                }
+                rendered.push_str(section.trim_end_matches('\n'));
+            }
+        }
+    }
+    rendered
+}
+
+#[cfg(test)]
+mod markdown_hunk_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_modified_markdown_hunks_without_removed_lines() {
+        let patch = "\
+diff --git a/README.md b/README.md
+index 1111111..2222222 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+ # Guide
+-old text
++new text
+ details
+@@ -10,2 +10,2 @@
+ paragraph
+-old ending
++new ending
+";
+        let files = DiffFile::parse(patch).unwrap();
+        let hunks = markdown_hunks(patch, &files);
+
+        assert_eq!(
+            hunks["README.md"].as_ref(),
+            "# Guide\nnew text\ndetails\n\n---\n\nparagraph\nnew ending"
+        );
+    }
+
+    #[test]
+    fn only_offers_modified_markdown_files() {
+        let patch = "\
+diff --git a/README.md b/README.md
+index 1111111..2222222 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-old
++new
+diff --git a/src/lib.rs b/src/lib.rs
+index 1111111..2222222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1 +1 @@
+-old
++new
+";
+        let files = DiffFile::parse(patch).unwrap();
+
+        assert_eq!(markdown_hunks(patch, &files).len(), 1);
+        assert!(markdown_hunks(patch, &files).contains_key("README.md"));
+    }
+
+    #[test]
+    fn limits_rendered_context_so_the_diff_expansion_stays_useful() {
+        let mut patch = String::from(
+            "diff --git a/README.md b/README.md\n\
+             index 1111111..2222222 100644\n\
+             --- a/README.md\n\
+             +++ b/README.md\n\
+             @@ -1,15 +1,15 @@\n",
+        );
+        for line in 1..=7 {
+            patch.push_str(&format!(" before {line}\n"));
+        }
+        patch.push_str("-old wording\n+new wording\n");
+        for line in 1..=7 {
+            patch.push_str(&format!(" after {line}\n"));
+        }
+        let files = DiffFile::parse(&patch).unwrap();
+        let hunks = markdown_hunks(&patch, &files);
+
+        assert_eq!(
+            hunks["README.md"].as_ref(),
+            "before 2\nbefore 3\nbefore 4\nbefore 5\nbefore 6\nbefore 7\nnew wording\nafter 1\nafter 2\nafter 3\nafter 4\nafter 5\nafter 6"
+        );
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
     NewForMe,
@@ -764,6 +955,7 @@ struct Loaded {
     reviews: ReviewSet,
     review_path: PathBuf,
     patch: ScopedPatch,
+    markdown_hunks: HashMap<String, SharedString>,
     files: Vec<DiffFile>,
     runs: Vec<ChangedRun>,
     blobs: HashMap<String, Option<Oid>>,
@@ -917,6 +1109,9 @@ struct FileView {
     /// A definition entry: the repository path behind its Diff key.
     /// Read-only, closable, nothing to tick.
     definition: Option<SharedString>,
+    /// Renderable Markdown from this file's changed hunk.
+    markdown: Option<SharedString>,
+    markdown_reading: bool,
     /// The merge this review feeds would collide on this file.
     forecast: Option<ForecastView>,
 }
@@ -954,6 +1149,8 @@ impl Default for FileView {
             changed_code_comments: 0,
             orphan: false,
             definition: None,
+            markdown: None,
+            markdown_reading: false,
             forecast: None,
         }
     }
@@ -989,6 +1186,8 @@ struct PerReview {
     resolved: Option<Resolved>,
     commits: Arc<Vec<Commit>>,
     files: Arc<Vec<FileSummary>>,
+    markdown_hunks: HashMap<String, SharedString>,
+    markdown_read: HashSet<String>,
     branch: Vec<(String, Option<Oid>)>,
     touched: HashMap<String, Vec<Oid>>,
     new_side: Option<NewSide>,
@@ -1097,6 +1296,8 @@ impl PerReview {
             resolved: None,
             commits: Arc::default(),
             files: Arc::default(),
+            markdown_hunks: HashMap::new(),
+            markdown_read: HashSet::new(),
             branch: Vec::new(),
             touched: HashMap::new(),
             new_side: None,
@@ -1494,6 +1695,10 @@ impl ReviewApp {
                     })
                     .map(|file| file.path.clone())
                     .collect();
+                self.review.markdown_hunks = loaded.markdown_hunks;
+                self.review
+                    .markdown_read
+                    .retain(|path| self.review.markdown_hunks.contains_key(path));
                 let generated: Vec<String> = loaded
                     .patch
                     .files
@@ -2852,6 +3057,16 @@ impl ReviewApp {
         cx.notify();
     }
 
+    fn toggle_markdown_read(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.review.markdown_hunks.contains_key(path) {
+            return;
+        }
+        if !self.review.markdown_read.remove(path) {
+            self.review.markdown_read.insert(path.to_string());
+        }
+        cx.notify();
+    }
+
     fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.ignore_whitespace = !self.ignore_whitespace;
         // The patch itself changes, not just the rendering: a reload is
@@ -3821,6 +4036,8 @@ impl ReviewApp {
                         changed_code_comments: tally.map_or(0, |tally| tally.changed_since),
                         orphan: file.state == FileState::NotInComparison,
                         definition: None,
+                        markdown: self.review.markdown_hunks.get(&file.path).cloned(),
+                        markdown_reading: self.review.markdown_read.contains(&file.path),
                         forecast: self
                             .review
                             .predicted
@@ -3904,6 +4121,18 @@ impl ReviewApp {
                 DiffLinePosition::new(range.path().clone(), range.end_side(), range.end()),
             ));
         }
+        annotations.extend(
+            snapshot
+                .files
+                .iter()
+                .filter(|(_, file)| file.markdown_reading && file.markdown.is_some())
+                .map(|(path, _)| {
+                    DiffAnnotation::file(
+                        SharedString::from(format!("markdown-{path}")),
+                        path.clone(),
+                    )
+                }),
+        );
         annotations
     }
 
@@ -6171,6 +6400,19 @@ impl ReviewApp {
                     .find(|thread| &thread.element == annotation.id())
                 {
                     Some(thread) => render_thread(thread, owner.clone(), cx),
+                    None if annotation.position().is_none() => snapshot
+                        .files
+                        .get(annotation.path())
+                        .filter(|file| file.markdown_reading)
+                        .and_then(|file| file.markdown.as_ref())
+                        .map(|markdown| {
+                            TextView::markdown(
+                                SharedString::from(format!("markdown-{}", annotation.path())),
+                                markdown.clone(),
+                            )
+                            .into_any_element()
+                        })
+                        .unwrap_or_else(|| render_draft(snapshot, owner.clone(), cx)),
                     None => render_draft(snapshot, owner.clone(), cx),
                 }
             })
@@ -6378,6 +6620,28 @@ impl ReviewApp {
                                     }),
                             ),
                     )
+                    .when_some(view.and_then(|view| view.markdown.as_ref()), |row, _| {
+                        let reading = view.is_some_and(|view| view.markdown_reading);
+                        let owner = owner.clone();
+                        let markdown_path = path.clone();
+                        row.child(
+                            Button::new(SharedString::from(format!("markdown-{path}")))
+                                .ghost()
+                                .xsmall()
+                                .label(if reading { "Diff" } else { "Read" })
+                                .selected(reading)
+                                .tooltip(if reading {
+                                    "Close the rendered Markdown hunk"
+                                } else {
+                                    "Read this changed hunk as Markdown"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        this.toggle_markdown_read(&markdown_path, cx)
+                                    });
+                                }),
+                        )
+                    })
                     .children(view.and_then(|view| {
                         if view.binary {
                             None
@@ -7890,6 +8154,7 @@ fn load(
             error.message()
         )
     })?;
+    let markdown_hunks = markdown_hunks(&patch.text, &files);
     // Ticked files without new changes still appear as collapsed headers in
     // the diff, so the list mirrors the file panel. A header-only entry is
     // enough; one that fails to parse is simply not shown.
@@ -8031,6 +8296,7 @@ fn load(
         reviews,
         review_path,
         patch,
+        markdown_hunks,
         files,
         runs,
         blobs,

@@ -305,6 +305,10 @@ Decided:
   main content can follow it just as well).
 - The file panel runs the full height of the diff view.
 - The file panel is condensed, not spacious.
+- Changed Markdown files have a per-file Read control that renders the
+  modified-side hunk with nearby context as Markdown. The diff stays
+  available below the rendered hunk so unchanged lines can still be
+  expanded to read more.
 
 Assumed: generated files such as lockfiles start collapsed; the tree shows a
 status letter, open-comment count, added and removed lines, and a tick for
