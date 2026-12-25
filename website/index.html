@@ -529,6 +529,8 @@
   }, { rootMargin: '150px 0px' });
   document.querySelectorAll('.show-media').forEach(media => {
     const video = media.querySelector('video');
+    // a still picture has nothing to play or stop
+    if (!video) return;
     const button = media.querySelector('.clip-toggle');
     const sync = () => {
       button.innerHTML = video.paused ? play : pause;
