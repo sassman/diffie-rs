@@ -340,6 +340,18 @@ control is a segmented icon pair - columns for split, rows for unified,
 named on hover (owner, 2026-11-12; the labelled segments moved to icons
 with the other title-bar toggles).
 
+Decided: an image file shows its before and after pictures inline, under
+its file header (owner, 2026-12-13). Each picture is scaled down to fit
+its column, never enlarged; a file with one side (added, removed) shows
+that one alone. Assumed: which files are images goes by extension (the
+formats GPUI decodes, SVG included, whose text diff stays below); the
+pictures sit side by side in both split and unified mode; a picture
+taller than 480 px scales down further so one screenshot does not push
+the review off screen; a collapsed file shows none, and its pictures are
+not read until it is expanded; a side that cannot be drawn says why in
+place of the picture (content not available, not decodable, larger than
+64 MB or 16384 px a side, a Git LFS pointer).
+
 Decided: `/` opens a search bar under the scope bar, seeded from the text
 selection when there is one (owner, 2026-11-12). It searches the scoped
 patch - what the view shows - matching smartcase; enter and shift-enter

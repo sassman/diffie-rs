@@ -146,6 +146,13 @@ pub struct FileSummary {
     pub deletions: usize,
     pub state: FileState,
     pub binary: bool,
+    /// The content ids the diff runs between, from its `index` line.
+    /// `None` on a side where the file does not exist, and on both when
+    /// the section changes no content (a pure rename or mode change). The
+    /// new id can name content git never stored: the working tree's, or a
+    /// combined tree's.
+    pub old_blob: Option<Oid>,
+    pub new_blob: Option<Oid>,
 }
 
 /// What line numbers on the new side of a patch refer to.
