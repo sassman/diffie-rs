@@ -40,6 +40,7 @@ agent reads and answers a local file directly.
 - Reviews are TOML files under `.git/review/`, the repository is never touched
 - Load GitHub PRs, publish comments, approve - only on your click
 - Cmd/Ctrl-click a name to jump to its definition
+- A changed image shows before and after, side by side in the diff
 - Keyboard-driven, with search across all commits and a command palette
 - Native Rust/GPUI, macOS, Linux, Windows
 

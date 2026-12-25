@@ -317,15 +317,14 @@ header nav.scrolled {
   grid-template-columns: 1fr;
   gap: 1rem;
 }
-/* nine cards: three by three on a desktop. In the two-column band the last
-   one would hang alone, so it takes the full row */
+/* ten cards: pairs fill the two-column band. Three across, the last one
+   would hang alone, so it takes the full row */
 @media (min-width: 640px) {
   .cards { grid-template-columns: repeat(2, 1fr); }
-  .cards > .card:last-child { grid-column: span 2; }
 }
 @media (min-width: 1024px) {
   .cards { grid-template-columns: repeat(3, 1fr); }
-  .cards > .card:last-child { grid-column: auto; }
+  .cards > .card:last-child { grid-column: 1 / -1; }
 }
 
 .card {
