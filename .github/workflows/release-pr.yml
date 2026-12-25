@@ -1,0 +1,41 @@
+name: Release PR
+on:
+  # Only what ships in the binary can change the next version; the page,
+  # the docs and the skill never do.
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "skills/**"
+      - "website/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# A newer push supersedes the run before it: both would rewrite the same
+# release branch.
+concurrency:
+  group: release-pr
+  cancel-in-progress: true
+
+jobs:
+  release-pr:
+    name: release-pr
+    runs-on: ubuntu-24.04
+    steps:
+      # The whole history: the next version is counted from the last tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      # Opens or updates the release PR. It never tags and never
+      # publishes: the tag is pushed by hand and release.yml builds from it.
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+          config: release-plz.toml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

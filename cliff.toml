@@ -1,6 +1,8 @@
 # git-cliff configuration: how CHANGELOG.md is rendered from the
-# conventional commits. `just release-prepare <version>` runs it, and the
-# release workflow lifts the tagged version's section into the GitHub Release.
+# conventional commits when `just release-prepare <version>` cuts a release
+# by hand. `[changelog]` in release-plz.toml mirrors it for the release PR:
+# change both together. The release workflow lifts the tagged version's
+# section into the GitHub Release.
 
 [changelog]
 header = """
@@ -44,7 +46,7 @@ protect_breaking_commits = false
 sort_commits = "newest"
 commit_parsers = [
     # Drop release commits and dependency bumps
-    { message = "^chore: release v[0-9]", skip = true },
+    { message = "^chore: release (prep )?v[0-9]", skip = true },
     { message = "^chore\\(release\\)", skip = true },
     { message = "^chore\\(deps.*\\)", skip = true },
     # Group everything else
