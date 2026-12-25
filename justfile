@@ -11,12 +11,12 @@ ci-check:
     cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
 
-# The tag is what releases, so this only prepares one: review and commit
-# the result, then tag `v<version>` and push the tag.
+# release-plz normally does this in the release PR (release-plz.toml);
+# this is the same step by hand. The tag is what releases, so this only
+# prepares one: review and commit the result, then tag `v<version>` and
+# push the tag.
 # Stage a release: bump the version, curate CHANGELOG.md from the commits.
 release-prepare version:
     perl -pi -e 's/^version = ".*"/version = "{{version}}"/' Cargo.toml
     cargo update --workspace
     git-cliff --tag v{{version}} --output CHANGELOG.md
-    # The version a visitor reads in the page's hero.
-    perl -pi -e 's/(?<=class="app-version">)v[0-9.]+/v{{version}}/' website/index.html

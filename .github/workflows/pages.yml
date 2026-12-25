@@ -29,8 +29,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      # The page is static HTML and CSS: the folder ships as it stands, there
-      # is nothing to build.
+      # The hero names the version from Cargo.toml, so a release bumps it in
+      # one place. The page is checked in with the version of its last edit.
+      - name: Stamp the version into the hero
+        run: |
+          version=$(perl -ne 'print $1 and exit if /^version = "(.*)"/' Cargo.toml)
+          test -n "$version"
+          perl -pi -e "s/(?<=class=\"app-version\">)v[0-9.]+/v${version}/" website/index.html
+          grep -q "class=\"app-version\">v${version}<" website/index.html
+      # Beyond that the page is static HTML and CSS: the folder ships as it
+      # stands, there is nothing to build.
       - uses: actions/upload-pages-artifact@v5
         with:
           path: website
