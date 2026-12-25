@@ -21,6 +21,7 @@ pub(super) use gpui_kit::component::command::CommandState;
 enum PaletteCommand {
     Reload,
     ToggleMode,
+    ToggleMarkdownPreview,
     Back,
     Forward,
     OpenPullRequest,
@@ -91,6 +92,21 @@ impl ReviewApp {
                 keywords: &["split", "unified", "side by side", "layout", "mode"],
                 enabled: true,
                 hint: Some(Box::new(ToggleMode)),
+            },
+            // Greyed off a Markdown file, like the conflict pair: staying
+            // listed teaches that it exists.
+            PaletteEntry {
+                command: PaletteCommand::ToggleMarkdownPreview,
+                label: match self.markdown_target() {
+                    Some(path) if self.review.markdown_shown.contains(path.as_str()) => {
+                        "Hide rendered Markdown"
+                    }
+                    _ => "Preview rendered Markdown",
+                }
+                .into(),
+                keywords: &["markdown", "preview", "render", "read", "md"],
+                enabled: self.markdown_target().is_some(),
+                hint: Some(Box::new(ToggleMarkdownPreview)),
             },
             // The way back from a jump: to a definition, a comment, a
             // search hit or a file.
@@ -175,6 +191,11 @@ impl ReviewApp {
         match command {
             PaletteCommand::Reload => self.reload(cx),
             PaletteCommand::ToggleMode => self.toggle_mode(cx),
+            PaletteCommand::ToggleMarkdownPreview => {
+                if let Some(path) = self.markdown_target() {
+                    self.toggle_markdown_preview(&path, cx);
+                }
+            }
             PaletteCommand::Back => self.jump_back(cx),
             PaletteCommand::Forward => self.jump_forward(cx),
             PaletteCommand::OpenPullRequest => self.open_pr_picker(window, cx),
