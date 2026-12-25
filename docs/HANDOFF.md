@@ -164,6 +164,7 @@ Be exact about this when you report further work.
 | Kit 1.1 (`diffie-kit-1.1`): the diff pane's first frame | The first frame after the first load lays the diff body out with no width (rows and cards one character wide); the next frame is right. Seen through the driver, whose screenshots draw a frame each. Whether a visible window draws that next frame without input was not seen - the screen was locked, window capture failed |
 | Markdown read mode on changed Markdown files: the `Read` control renders each hunk's new-side content as Markdown while keeping the Diff below it, including its unchanged-line expansion controls | Hunk extraction and file-type filtering are covered by app unit tests; the window behavior was not seen on screen |
 | Markdown read mode on changed Markdown files: the `Read` control renders each hunk's new-side content and nearby context as Markdown while keeping the Diff below it, including its unchanged-line expansion controls | Hunk extraction, context limits and file-type filtering are covered by app unit tests; the window behavior was not seen on screen |
+| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader under the header with the diff below it, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
 
 ## Build, run, test
 
@@ -681,9 +682,11 @@ actually exercised):
   a worktree deletion), the current-file bar above,
   generated, unchanged-reviewed and removed files as collapsed headers, `Simple` hunk bands,
   auto-unified when the window is too narrow with the manual choice kept.
-  Changed Markdown files add a `Read` control that renders the new-side hunk
-  with nearby context under the file header; the original diff remains below
-  it, with its unchanged-line expansion controls intact.
+  A changed Markdown file has an eye button beside its name (and `m`) that
+  opens a rendered preview of the changed blocks under the header; the diff
+  stays below it. Known gaps: emphasis does not slant (no italic cut of
+  Inter is embedded), relative links and images do not resolve, and the
+  preview does not grow when the diff below expands unchanged lines.
 - Comments: cards in the mockup's style with hash and line label, reaction
   chips and the smile-plus picker, and icon-only actions with tooltips -
   Edit (pencil), per-comment Copy as prompt (clipboard), Archive (box; own
