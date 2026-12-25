@@ -515,33 +515,6 @@ fn tree_order(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-#[cfg(test)]
-mod tree_order_tests {
-    #[test]
-    fn folders_sort_above_files_on_every_level() {
-        let mut paths = vec![
-            "justfile",
-            "crates/core/src/lib.rs",
-            "README.md",
-            "crates/app/src/app.rs",
-            "docs/HANDOFF.md",
-            "crates/zz.rs",
-        ];
-        paths.sort_by(|a, b| super::tree_order(a, b));
-        assert_eq!(
-            paths,
-            vec![
-                "crates/app/src/app.rs",
-                "crates/core/src/lib.rs",
-                "crates/zz.rs",
-                "docs/HANDOFF.md",
-                "README.md",
-                "justfile",
-            ]
-        );
-    }
-}
-
 /// Collects the added and removed line runs of a git-format patch, counting
 /// lines the way the Diff numbers them (per side, starting at the hunk
 /// headers).
@@ -8145,4 +8118,31 @@ fn place_all(
         }
     }
     Ok(placed)
+}
+
+#[cfg(test)]
+mod tree_order_tests {
+    #[test]
+    fn folders_sort_above_files_on_every_level() {
+        let mut paths = vec![
+            "justfile",
+            "crates/core/src/lib.rs",
+            "README.md",
+            "crates/app/src/app.rs",
+            "docs/HANDOFF.md",
+            "crates/zz.rs",
+        ];
+        paths.sort_by(|a, b| super::tree_order(a, b));
+        assert_eq!(
+            paths,
+            vec![
+                "crates/app/src/app.rs",
+                "crates/core/src/lib.rs",
+                "crates/zz.rs",
+                "docs/HANDOFF.md",
+                "README.md",
+                "justfile",
+            ]
+        );
+    }
 }
