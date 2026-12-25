@@ -317,14 +317,14 @@ header nav.scrolled {
   grid-template-columns: 1fr;
   gap: 1rem;
 }
-/* ten cards: pairs fill the two-column band. Three across, the last one
-   would hang alone, so it takes the full row */
+/* the last row is one card short in the two-column and in the three-column
+   band, so the last card takes the two cells that are left */
 @media (min-width: 640px) {
   .cards { grid-template-columns: repeat(2, 1fr); }
+  .cards > .card:last-child { grid-column: span 2; }
 }
 @media (min-width: 1024px) {
   .cards { grid-template-columns: repeat(3, 1fr); }
-  .cards > .card:last-child { grid-column: 1 / -1; }
 }
 
 .card {
