@@ -402,7 +402,7 @@ header nav.scrolled {
 /* the conflict clip is four times wider than it is tall: at phone width the
    whole band would be an 85px sliver, so show its left half instead */
 @media (max-width: 700px) {
-  .show-row.wide .show-media { aspect-ratio: 4 / 3; }
+  .show-row.wide .show-media:has(video) { aspect-ratio: 4 / 3; }
   .show-row.wide .show-media video { height: 100%; object-fit: cover; object-position: 18% 50%; }
 }
 
