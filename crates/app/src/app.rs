@@ -63,6 +63,7 @@ use gpui_kit::{
 
 mod activities;
 mod images;
+mod markdown;
 mod palette;
 mod pr_picker;
 mod pull;
@@ -84,6 +85,7 @@ mod commands {
             ToggleMode,
             ToggleOtherRevisions,
             ToggleSidebar,
+            ToggleMarkdownPreview,
             ScopeNewForMe,
             ScopeWholeBranch,
             ScopeCustom,
@@ -218,6 +220,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("s", ToggleMode, DIFF),
         KeyBinding::new("o", ToggleOtherRevisions, DIFF),
         KeyBinding::new("t", ToggleSidebar, DIFF),
+        KeyBinding::new("m", ToggleMarkdownPreview, DIFF),
         KeyBinding::new("1", ScopeNewForMe, DIFF),
         KeyBinding::new("2", ScopeWholeBranch, DIFF),
         KeyBinding::new("3", ScopeCustom, DIFF),
@@ -738,6 +741,7 @@ struct Loaded {
     reviews: ReviewSet,
     review_path: PathBuf,
     patch: ScopedPatch,
+    markdown: HashMap<String, markdown::Preview>,
     files: Vec<DiffFile>,
     runs: Vec<ChangedRun>,
     blobs: HashMap<String, Option<Oid>>,
@@ -892,6 +896,9 @@ struct FileView {
     /// A definition entry: the repository path behind its Diff key.
     /// Read-only, closable, nothing to tick.
     definition: Option<SharedString>,
+    /// The rendered preview a Markdown file offers, and whether it is open.
+    markdown: Option<markdown::Preview>,
+    markdown_shown: bool,
     /// The merge this review feeds would collide on this file.
     forecast: Option<ForecastView>,
 }
@@ -929,6 +936,8 @@ impl Default for FileView {
             changed_code_comments: 0,
             orphan: false,
             definition: None,
+            markdown: None,
+            markdown_shown: false,
             forecast: None,
         }
     }
@@ -964,6 +973,9 @@ struct PerReview {
     resolved: Option<Resolved>,
     commits: Arc<Vec<Commit>>,
     files: Arc<Vec<FileSummary>>,
+    markdown: HashMap<String, markdown::Preview>,
+    /// The files whose preview the reviewer opened.
+    markdown_shown: HashSet<String>,
     branch: Vec<(String, Option<Oid>)>,
     touched: HashMap<String, Vec<Oid>>,
     new_side: Option<NewSide>,
@@ -1072,6 +1084,8 @@ impl PerReview {
             resolved: None,
             commits: Arc::default(),
             files: Arc::default(),
+            markdown: HashMap::new(),
+            markdown_shown: HashSet::new(),
             branch: Vec::new(),
             touched: HashMap::new(),
             new_side: None,
@@ -1475,6 +1489,10 @@ impl ReviewApp {
                     })
                     .map(|file| file.path.clone())
                     .collect();
+                self.review.markdown = loaded.markdown;
+                self.review
+                    .markdown_shown
+                    .retain(|path| self.review.markdown.contains_key(path));
                 let generated: Vec<String> = loaded
                     .patch
                     .files
@@ -3803,6 +3821,8 @@ impl ReviewApp {
                         changed_code_comments: tally.map_or(0, |tally| tally.changed_since),
                         orphan: file.state == FileState::NotInComparison,
                         definition: None,
+                        markdown: self.review.markdown.get(&file.path).cloned(),
+                        markdown_shown: self.review.markdown_shown.contains(&file.path),
                         forecast: self
                             .review
                             .predicted
@@ -6035,6 +6055,7 @@ impl ReviewApp {
         let snapshot = Rc::new(self.snapshot(cx));
         let mut annotations = self.annotations(&snapshot);
         annotations.extend(self.picture_annotations(cx));
+        annotations.extend(self.markdown_annotations(cx));
         let owner = cx.entity().downgrade();
         let for_annotations = (snapshot.clone(), owner.clone());
         let for_header = (snapshot.clone(), owner.clone());
@@ -6149,10 +6170,21 @@ impl ReviewApp {
             .annotations(annotations)
             .render_annotation(move |annotation, _, cx| {
                 let (snapshot, owner) = &for_annotations;
-                // Pictures are the only file annotations; threads and the
-                // draft sit on lines.
+                // Pictures and Markdown previews are the file annotations;
+                // threads and the draft sit on lines.
                 if annotation.position().is_none() {
-                    return match snapshot.pictures.get(annotation.path().as_str()) {
+                    let path = annotation.path().as_str();
+                    if markdown::is_preview(annotation) {
+                        return match snapshot
+                            .files
+                            .get(path)
+                            .and_then(|file| file.markdown.as_ref())
+                        {
+                            Some(preview) => markdown::render_preview(path, preview, cx),
+                            None => div().into_any_element(),
+                        };
+                    }
+                    return match snapshot.pictures.get(path) {
                         Some(sides) => images::render_pictures(sides, cx),
                         None => div().into_any_element(),
                     };
@@ -6245,6 +6277,7 @@ impl ReviewApp {
                 let warning = cx.theme().warning;
                 let danger = cx.theme().danger;
                 let muted = cx.theme().muted_foreground;
+                let link = cx.theme().link;
                 let mono = cx.theme().mono_font_family.clone();
                 let quiet = view.is_some_and(|view| view.generated) || reviewed;
                 let owner = owner.clone();
@@ -6368,7 +6401,37 @@ impl ReviewApp {
                                             path_for_copy.to_string(),
                                         ));
                                     }),
-                            ),
+                            )
+                            // Beside the name, not among the counts: it
+                            // is a way to look at this file, like the path
+                            // it sits next to.
+                            .when(view.is_some_and(|view| view.markdown.is_some()), |row| {
+                                let shown = view.is_some_and(|view| view.markdown_shown);
+                                let owner = owner.clone();
+                                let path = path.clone();
+                                row.child(
+                                    Button::new(SharedString::from(format!("markdown-{path}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .w(px(18.))
+                                        .h(px(18.))
+                                        .icon(Icon::new(Lucide::Eye))
+                                        .selected(shown)
+                                        // A ghost button's selected fill is
+                                        // too faint at this size to say "on".
+                                        .when(shown, |button| button.text_color(link))
+                                        .tooltip(if shown {
+                                            "Hide the rendered Markdown (m)"
+                                        } else {
+                                            "Preview the changes as rendered Markdown (m)"
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            let _ = owner.update(cx, |this, cx| {
+                                                this.toggle_markdown_preview(&path, cx)
+                                            });
+                                        }),
+                                )
+                            }),
                     )
                     .children(view.and_then(|view| {
                         if view.binary {
@@ -7463,6 +7526,11 @@ impl Render for ReviewApp {
                 this.toggle_other_revisions(cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, _, cx| {
+                if let Some(path) = this.markdown_target() {
+                    this.toggle_markdown_preview(&path, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &ScopeNewForMe, _, cx| {
                     this.set_scope(ScopeKind::NewForMe, cx)
@@ -7882,6 +7950,7 @@ fn load(
             error.message()
         )
     })?;
+    let markdown = markdown::previews(&patch.text, &files);
     // Ticked files without new changes still appear as collapsed headers in
     // the diff, so the list mirrors the file panel. A header-only entry is
     // enough; one that fails to parse is simply not shown.
@@ -8025,6 +8094,7 @@ fn load(
         reviews,
         review_path,
         patch,
+        markdown,
         files,
         runs,
         blobs,

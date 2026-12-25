@@ -9,6 +9,7 @@
       "mono_font.family": "JetBrains Mono",
       "mono_font.size": 12.5,
       "colors": {
+        "link": "#2458c5",
         "chart.4": "#b45309",
         "base.blue.light": "#2458c5"
       }
