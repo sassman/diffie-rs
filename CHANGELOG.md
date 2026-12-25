@@ -4,6 +4,147 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-25
+
+
+### Bug Fixes
+
+- Correct the review-loop example phrases in site and readme copy (#21) by @sassman in [#21](https://github.com/sassman/diffie-rs/pull/21)
+
+  ## Summary
+  - Website and README examples said "review my changes" / "I want to
+  review" and "address the review" - neither matches the phrase people
+  actually say, and "address the review" read as reviewing again rather
+  than acting on the findings.
+  - Changed both to "Let me review" and "address the findings", keeping
+  the terminal example block's column alignment.
+
+  ## Why
+  Leftover from the product-page review (PR #19); three comments on that
+  review were never addressed before merge.
+
+- Retry pages deploy against deploy-pages' artifact-lookup race
+
+- Potential fix for code scanning alert no. 2: Workflow does not contain permissions
+
+
+### Documentation
+
+- Lead the README with why and the review loop, not contributor docs (#22) by @sassman in [#22](https://github.com/sassman/diffie-rs/pull/22)
+
+  ## Summary
+  - Moved the contributor docs (HANDOFF, design-decisions, mockup,
+  AGENTS.md) and the crate layout out of the top of the README into a new
+  "Development" section near the bottom - a first-time visitor isn't a
+  contributor yet, and those were the first thing before this.
+  - Added one line stating why diffie over a GitHub PR page or an editor
+  diff: neither comments on a line and hands the fix to the agent in
+  place.
+  - Promoted the agent-answers-in-place feature to the first bullet; it
+  was fifth.
+  - Moved Install ahead of the crate layout, so people learn how to get it
+  before reading about internal crates.
+  - Replaced the click-through demo link with an inline, autoplaying GIF
+  (`docs/screenshots/comment-resolve.gif`, generated from the existing
+  `comment-resolve.mp4`) so the review loop is visible without a click.
+
+  ## Why
+  Visitor feedback: the README led with internal docs and crate structure
+  instead of the pitch, buried the strongest feature, never said why
+  diffie over the alternatives, and hid the one demo that sells it behind
+  a click.
+
+  ---------
+
+- License the project under MIT
+
+  Without a license file the source is readable but not usable: default
+  copyright reserves every right, which is the opposite of what an install
+  page and a public repository invite people to do.
+
+
+### Features
+
+- Add inline before and after pictures for image files (#32) by @sassman in [#32](https://github.com/sassman/diffie-rs/pull/32)
+
+  ## Summary
+  - An image file in the diff now shows its before and after picture under
+  the file header, scaled down to the width of the column (capped at 480
+  px high).
+  - Added and removed images show the one side that exists; an SVG shows
+  its picture above its text diff.
+  - Formats are recognised by extension: PNG, JPEG, WebP, GIF, SVG, BMP,
+  TIFF, ICO and the PNM family.
+  - Pictures are read only for expanded files, and each is tied to the
+  content ids it was read for, so a scope switch or reload never shows a
+  stale pair.
+  - A side that cannot be shown says why: not available, not decodable,
+  too large (over 64 MB or 16384 px a side), or stored in Git LFS.
+  - The website's feature cards and the README's feature list name the
+  image preview.
+  - The backend now reports the content ids of both sides per file
+  (`FileSummary::old_blob` / `new_blob`); the ids shown in the patch text
+  stay 7 characters.
+
+  ## Why
+  A changed image was only a "binary file" notice, so a reviewer had to
+  leave the review to see what actually changed. Closes #34.
+
+  ## Known issue
+  The pinned header of a text file disappears about a picture's height
+  early when an image file follows. The cause is in the locked GPUI Kit
+  revision and is fixed upstream; it goes away with the next Kit bump
+  (noted in `docs/HANDOFF.md`).
+
+  ---------
+
+- Footer indicator for background work (symbol loading first) (#29) by @sassman in [#29](https://github.com/sassman/diffie-rs/pull/29)
+
+  - Adds a reusable footer indicator: a labelled chip with an
+  indeterminate bar for each in-flight background activity.
+  - First user is the symbol-index build — it now shows "Loading Symbols"
+  while running, so the several-second build is visible instead of silent.
+  - The review stays fully interactive during the build (the work was
+  already off the UI thread; only feedback was missing).
+  - Reloads and PR operations can reuse the same indicator later.
+
+- Add the product page and publish it to diffie.app (#19) by @sassman in [#19](https://github.com/sassman/diffie-rs/pull/19)
+
+  - diffie has a product page: what it is, what it does, the agent loop,
+  how to
+  install it, the roadmap and the questions people ask first. It lives in
+    `website/` and goes live at [diffie.app](https://diffie.app/).
+  - It shows the real thing. The hero is diffie's own window reviewing
+  this
+  repository, and the three clips are screen captures of the review loop,
+    symbol navigation and conflict resolution - no mock-ups, no stock art.
+  - Static HTML and CSS, no build step and no framework. The only script
+  keeps
+  the nav in sync with the section you are in, plays a clip while it is on
+  screen and stops it on click. 1.3MB for the whole page, videos included.
+  - Every claim is checked against the docs: no licence is named because
+  the
+  repository has none yet, no speed numbers because none were measured,
+  and
+    the platform line reads "tested on macOS only", which is the truth.
+  - A Pages workflow deploys the folder on every push to `main`, so the
+  page
+    cannot drift behind the app. `just release-prepare` now also moves the
+  version the hero shows, and the Rust matrix no longer runs for a change
+    that only touches the page.
+
+  ---------
+
+
+### Miscellaneous Tasks
+
+- Enable the sponsor button
+
+- Name the license the project now has
+
+  The page could only say the source was public, which reads as "look, do not
+  touch" to anyone who has been bitten by a repository without a license.
+
 ## [0.4.0] - 2026-11-23
 
 
