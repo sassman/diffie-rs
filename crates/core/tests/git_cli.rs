@@ -259,6 +259,35 @@ fn whole_branch_covers_every_file() {
 }
 
 #[test]
+fn a_file_names_the_content_on_both_sides() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    // Not text, so the section carries no hunks, only the ids.
+    let raw: &[u8] = &[0x89, b'P', b'N', b'G', 0x00, 0xff];
+    std::fs::write(root.join("logo.png"), raw).unwrap();
+    git(root, &["add", "logo.png"]);
+    git(root, &["commit", "-q", "-m", "logo"]);
+    let backend = fixture.backend();
+    let resolved = backend.resolve(&Fixture::comparison()).unwrap();
+
+    let patch = backend
+        .patch(&resolved, &Scope::WholeBranch, ReviewInput::EMPTY, false)
+        .unwrap();
+
+    let file = |path: &str| patch.files.iter().find(|file| file.path == path).unwrap();
+    let id = |spec: &str| Some(Oid::new(git(root, &["rev-parse", spec])));
+    assert_eq!(file("a.txt").old_blob, id("main:a.txt"));
+    assert_eq!(file("a.txt").new_blob, id("feat:a.txt"));
+    // An added file has no old side.
+    let logo = file("logo.png");
+    assert!(logo.binary);
+    assert_eq!(logo.old_blob, None);
+    assert_eq!(logo.new_blob, id("feat:logo.png"));
+    let blobs = backend.blobs(&[logo.new_blob.clone().unwrap()]).unwrap();
+    assert_eq!(blobs.values().next().map(Vec::as_slice), Some(raw));
+}
+
+#[test]
 fn ignore_whitespace_hides_whitespace_only_changes() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

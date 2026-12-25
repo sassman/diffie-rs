@@ -62,6 +62,7 @@ use gpui_kit::{
 };
 
 mod activities;
+mod images;
 mod palette;
 mod pr_picker;
 mod pull;
@@ -514,33 +515,6 @@ fn tree_order(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-#[cfg(test)]
-mod tree_order_tests {
-    #[test]
-    fn folders_sort_above_files_on_every_level() {
-        let mut paths = vec![
-            "justfile",
-            "crates/core/src/lib.rs",
-            "README.md",
-            "crates/app/src/app.rs",
-            "docs/HANDOFF.md",
-            "crates/zz.rs",
-        ];
-        paths.sort_by(|a, b| super::tree_order(a, b));
-        assert_eq!(
-            paths,
-            vec![
-                "crates/app/src/app.rs",
-                "crates/core/src/lib.rs",
-                "crates/zz.rs",
-                "docs/HANDOFF.md",
-                "README.md",
-                "justfile",
-            ]
-        );
-    }
-}
-
 /// Collects the added and removed line runs of a git-format patch, counting
 /// lines the way the Diff numbers them (per side, starting at the hunk
 /// headers).
@@ -812,6 +786,7 @@ struct Snapshot {
     hovered_line: Option<DiffLinePosition>,
     /// The comparison's target name, for the forecast warning's wording.
     forecast_target: SharedString,
+    pictures: Arc<images::Pictures>,
 }
 
 /// A line's resolved threads, behind one gutter-lane marker.
@@ -1233,6 +1208,7 @@ pub struct ReviewApp {
     /// the status bar without replacing a working diff. `error` stays
     /// reserved for a failed load, which leaves nothing to show.
     notice: Option<SharedString>,
+    pictures: images::PictureStore,
     revision: usize,
     /// Bumped on every change to the reviewer's own file. A finishing load
     /// compares it with the value it started from, so a reload never rolls
@@ -1311,7 +1287,11 @@ impl ReviewApp {
                     this.persist_settings(cx);
                 }
             }),
-            cx.observe(&diff, |_, _, cx| cx.notify()),
+            cx.observe(&diff, |this, _, cx| {
+                // Expanding an image file is what asks for its pictures.
+                this.sync_pictures(cx);
+                cx.notify();
+            }),
             cx.subscribe(&diff, |this, _, event: &DiffEvent, cx| {
                 if let DiffEvent::SelectionChanged(Some(range)) = event {
                     this.review.current_file = Some(range.path().clone());
@@ -1380,6 +1360,7 @@ impl ReviewApp {
             activities: Vec::new(),
             error: None,
             notice: None,
+            pictures: images::PictureStore::default(),
             revision: 0,
             review_generation: 0,
             save_pending: false,
@@ -1669,6 +1650,7 @@ impl ReviewApp {
                 self.review.uncommitted_paths = loaded.uncommitted_paths;
                 self.review.new_side = Some(loaded.patch.new_side);
                 self.review.blobs = loaded.blobs;
+                self.sync_pictures(cx);
                 // The reviewer kept working while the load ran: the live
                 // review file is newer than the snapshot the load carried,
                 // and installing that snapshot would wipe those edits from
@@ -3877,6 +3859,7 @@ impl ReviewApp {
             resolved_markers,
             hovered_line: self.review.hovered_line.clone(),
             forecast_target: self.review.comparison.target.clone().into(),
+            pictures: self.pictures.shown.clone(),
         }
     }
 
@@ -6050,7 +6033,8 @@ impl ReviewApp {
         }
 
         let snapshot = Rc::new(self.snapshot(cx));
-        let annotations = self.annotations(&snapshot);
+        let mut annotations = self.annotations(&snapshot);
+        annotations.extend(self.picture_annotations(cx));
         let owner = cx.entity().downgrade();
         let for_annotations = (snapshot.clone(), owner.clone());
         let for_header = (snapshot.clone(), owner.clone());
@@ -6165,6 +6149,14 @@ impl ReviewApp {
             .annotations(annotations)
             .render_annotation(move |annotation, _, cx| {
                 let (snapshot, owner) = &for_annotations;
+                // Pictures are the only file annotations; threads and the
+                // draft sit on lines.
+                if annotation.position().is_none() {
+                    return match snapshot.pictures.get(annotation.path().as_str()) {
+                        Some(sides) => images::render_pictures(sides, cx),
+                        None => div().into_any_element(),
+                    };
+                }
                 match snapshot
                     .threads
                     .iter()
@@ -7989,6 +7981,8 @@ fn load(
                 deletions: 0,
                 state: FileState::NotInComparison,
                 binary: false,
+                old_blob: None,
+                new_blob: None,
             });
         }
         let orphan_placed: Vec<Placed> = orphans
@@ -8124,4 +8118,31 @@ fn place_all(
         }
     }
     Ok(placed)
+}
+
+#[cfg(test)]
+mod tree_order_tests {
+    #[test]
+    fn folders_sort_above_files_on_every_level() {
+        let mut paths = vec![
+            "justfile",
+            "crates/core/src/lib.rs",
+            "README.md",
+            "crates/app/src/app.rs",
+            "docs/HANDOFF.md",
+            "crates/zz.rs",
+        ];
+        paths.sort_by(|a, b| super::tree_order(a, b));
+        assert_eq!(
+            paths,
+            vec![
+                "crates/app/src/app.rs",
+                "crates/core/src/lib.rs",
+                "crates/zz.rs",
+                "docs/HANDOFF.md",
+                "README.md",
+                "justfile",
+            ]
+        );
+    }
 }

@@ -198,6 +198,10 @@ impl GitCli {
             "--histogram",
             "--indent-heuristic",
             "--find-renames",
+            // Whole ids on the `index` line: `FileSummary` hands them out
+            // as blob ids to read content by. `short_index_lines` cuts them
+            // back before the text leaves the backend.
+            "--full-index",
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ]
@@ -539,6 +543,8 @@ impl GitCli {
                 deletions: 0,
                 state,
                 binary: false,
+                old_blob: None,
+                new_blob: None,
             }),
         };
         for (path, commit) in failed {
@@ -552,6 +558,74 @@ impl GitCli {
             files,
             new_side: NewSide::Synthetic,
         })
+    }
+
+    /// [`ReviewBackend::patch`] before its `index` lines are shortened.
+    fn scoped_patch(
+        &self,
+        resolved: &Resolved,
+        scope: &Scope,
+        review: ReviewInput<'_>,
+        ignore_whitespace: bool,
+    ) -> Result<ScopedPatch> {
+        match scope {
+            Scope::NewForMe => self.new_for_me(resolved, review, ignore_whitespace),
+
+            Scope::WholeBranch => {
+                let text = if resolved.comparison.uncommitted {
+                    self.worktree_diff(resolved.base.as_str(), false, ignore_whitespace)?
+                } else {
+                    self.diff(
+                        resolved.base.as_str(),
+                        resolved.head.as_str(),
+                        &[],
+                        ignore_whitespace,
+                    )?
+                };
+                Ok(patch_from(text, new_side_of(resolved)))
+            }
+            Scope::Commits {
+                picked,
+                uncommitted,
+            } => {
+                let worktree = *uncommitted && resolved.comparison.uncommitted;
+                let (ordered, contiguous) = self.in_history_order(resolved, picked)?;
+                let (Some(oldest), Some(newest)) = (ordered.first(), ordered.last()) else {
+                    if worktree {
+                        // Only the uncommitted layer: the working tree
+                        // against `head`.
+                        let text =
+                            self.worktree_diff(resolved.head.as_str(), false, ignore_whitespace)?;
+                        return Ok(patch_from(text, NewSide::Synthetic));
+                    }
+                    return Ok(patch_from(
+                        String::new(),
+                        NewSide::Commit(resolved.head.clone()),
+                    ));
+                };
+                if contiguous && worktree && *newest == resolved.head {
+                    // A run ending at `head` plus the uncommitted layer is
+                    // simply the working tree against the run's parent.
+                    let text =
+                        self.worktree_diff(&self.parent_of(oldest)?, false, ignore_whitespace)?;
+                    Ok(patch_from(text, NewSide::Synthetic))
+                } else if contiguous && !worktree {
+                    let text = self.diff(
+                        &self.parent_of(oldest)?,
+                        newest.as_str(),
+                        &[],
+                        ignore_whitespace,
+                    )?;
+                    Ok(patch_from(text, NewSide::Commit(newest.clone())))
+                } else {
+                    self.combine(
+                        &ordered,
+                        worktree.then(|| resolved.head.clone()),
+                        ignore_whitespace,
+                    )
+                }
+            }
+        }
     }
 
     fn absolute(&self, path: &str) -> PathBuf {
@@ -1056,63 +1130,9 @@ impl ReviewBackend for GitCli {
         review: ReviewInput<'_>,
         ignore_whitespace: bool,
     ) -> Result<ScopedPatch> {
-        match scope {
-            Scope::NewForMe => self.new_for_me(resolved, review, ignore_whitespace),
-            Scope::WholeBranch => {
-                let text = if resolved.comparison.uncommitted {
-                    self.worktree_diff(resolved.base.as_str(), false, ignore_whitespace)?
-                } else {
-                    self.diff(
-                        resolved.base.as_str(),
-                        resolved.head.as_str(),
-                        &[],
-                        ignore_whitespace,
-                    )?
-                };
-                Ok(patch_from(text, new_side_of(resolved)))
-            }
-            Scope::Commits {
-                picked,
-                uncommitted,
-            } => {
-                let worktree = *uncommitted && resolved.comparison.uncommitted;
-                let (ordered, contiguous) = self.in_history_order(resolved, picked)?;
-                let (Some(oldest), Some(newest)) = (ordered.first(), ordered.last()) else {
-                    if worktree {
-                        // Only the uncommitted layer: the working tree
-                        // against `head`.
-                        let text =
-                            self.worktree_diff(resolved.head.as_str(), false, ignore_whitespace)?;
-                        return Ok(patch_from(text, NewSide::Synthetic));
-                    }
-                    return Ok(patch_from(
-                        String::new(),
-                        NewSide::Commit(resolved.head.clone()),
-                    ));
-                };
-                if contiguous && worktree && *newest == resolved.head {
-                    // A run ending at `head` plus the uncommitted layer is
-                    // simply the working tree against the run's parent.
-                    let text =
-                        self.worktree_diff(&self.parent_of(oldest)?, false, ignore_whitespace)?;
-                    Ok(patch_from(text, NewSide::Synthetic))
-                } else if contiguous && !worktree {
-                    let text = self.diff(
-                        &self.parent_of(oldest)?,
-                        newest.as_str(),
-                        &[],
-                        ignore_whitespace,
-                    )?;
-                    Ok(patch_from(text, NewSide::Commit(newest.clone())))
-                } else {
-                    self.combine(
-                        &ordered,
-                        worktree.then(|| resolved.head.clone()),
-                        ignore_whitespace,
-                    )
-                }
-            }
-        }
+        let mut patch = self.scoped_patch(resolved, scope, review, ignore_whitespace)?;
+        patch.text = short_index_lines(patch.text);
+        Ok(patch)
     }
 
     fn line_origin(&self, rev: &Oid, path: &str, line: usize) -> Result<Option<LineOrigin>> {
@@ -1654,6 +1674,34 @@ fn patch_from(text: String, new_side: NewSide) -> ScopedPatch {
     }
 }
 
+/// Cuts the ids of every `index` line to seven digits. The Diff prints the
+/// header lines of a file without rows (a binary one), and whole ids there
+/// are noise. Fixed length, not git's unique abbreviation: nothing reads
+/// these back, the ids travel in [`FileSummary`].
+fn short_index_lines(patch: String) -> String {
+    if !patch.lines().any(|line| line.starts_with("index ")) {
+        return patch;
+    }
+    let mut out = String::with_capacity(patch.len());
+    for line in patch.split_inclusive('\n') {
+        // A hunk row starts with a space, `+`, `-` or `\`, so only a
+        // header line can start with the word.
+        let ids = line.strip_prefix("index ").and_then(|rest| {
+            let end = rest.find([' ', '\n']).unwrap_or(rest.len());
+            let (old, new) = rest[..end].split_once("..")?;
+            Some((old, new, &rest[end..]))
+        });
+        match ids {
+            Some((old, new, tail)) => {
+                let short = |id: &'_ str| id.get(..7).unwrap_or(id).to_string();
+                out.push_str(&format!("index {}..{}{tail}", short(old), short(new)));
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
 /// Split a git patch into per-file sections with a summary each.
 fn split_files(patch: &str) -> Vec<(FileSummary, &str)> {
     let mut starts: Vec<usize> = Vec::new();
@@ -1681,6 +1729,8 @@ fn summarize(section: &str) -> FileSummary {
     let mut renamed_to = None;
     let mut status = FileStatus::Modified;
     let mut binary = false;
+    let mut old_blob = None;
+    let mut new_blob = None;
     let mut additions = 0;
     let mut deletions = 0;
     let mut in_hunk = false;
@@ -1715,6 +1765,14 @@ fn summarize(section: &str) -> FileSummary {
             status = FileStatus::Deleted;
         } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
             binary = true;
+        } else if let Some((old, new)) = line
+            .strip_prefix("index ")
+            .and_then(|ids| ids.split(' ').next()?.split_once(".."))
+        {
+            // All zeros stands for "no file on this side".
+            let blob = |id: &str| id.bytes().any(|digit| digit != b'0').then(|| Oid::new(id));
+            old_blob = blob(old);
+            new_blob = blob(new);
         }
     }
 
@@ -1742,6 +1800,8 @@ fn summarize(section: &str) -> FileSummary {
         deletions,
         state: FileState::Changed,
         binary,
+        old_blob,
+        new_blob,
     }
 }
 
@@ -1953,6 +2013,15 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_lines_are_cut_short_outside_hunks_only() {
+        let patch = "diff --git a/x b/x\nindex 1111111111111111..2222222222222222 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 1111111111111111..2222222222222222\n+new\ndiff --git a/y b/y\nnew file mode 100644\nindex 0000000000000000..3333333333333333\n";
+        assert_eq!(
+            short_index_lines(patch.to_string()),
+            "diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 1111111111111111..2222222222222222\n+new\ndiff --git a/y b/y\nnew file mode 100644\nindex 0000000..3333333\n"
+        );
+    }
 
     #[test]
     fn summarizes_sections() {

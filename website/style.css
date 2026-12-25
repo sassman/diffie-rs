@@ -317,15 +317,14 @@ header nav.scrolled {
   grid-template-columns: 1fr;
   gap: 1rem;
 }
-/* nine cards: three by three on a desktop. In the two-column band the last
-   one would hang alone, so it takes the full row */
+/* ten cards: pairs fill the two-column band. Three across, the last one
+   would hang alone, so it takes the full row */
 @media (min-width: 640px) {
   .cards { grid-template-columns: repeat(2, 1fr); }
-  .cards > .card:last-child { grid-column: span 2; }
 }
 @media (min-width: 1024px) {
   .cards { grid-template-columns: repeat(3, 1fr); }
-  .cards > .card:last-child { grid-column: auto; }
+  .cards > .card:last-child { grid-column: 1 / -1; }
 }
 
 .card {
@@ -399,10 +398,11 @@ header nav.scrolled {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
 }
 .show-media img, .show-media video { width: 100%; }
+.show-media img { height: auto; }
 /* the conflict clip is four times wider than it is tall: at phone width the
    whole band would be an 85px sliver, so show its left half instead */
 @media (max-width: 700px) {
-  .show-row.wide .show-media { aspect-ratio: 4 / 3; }
+  .show-row.wide .show-media:has(video) { aspect-ratio: 4 / 3; }
   .show-row.wide .show-media video { height: 100%; object-fit: cover; object-position: 18% 50%; }
 }
 
