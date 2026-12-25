@@ -441,6 +441,9 @@ fn main() {
                     include_bytes!("../assets/fonts/Inter-Regular.ttf")
                         .as_slice()
                         .into(),
+                    include_bytes!("../assets/fonts/Inter-Italic.ttf")
+                        .as_slice()
+                        .into(),
                     include_bytes!("../assets/fonts/Inter-Medium.ttf")
                         .as_slice()
                         .into(),

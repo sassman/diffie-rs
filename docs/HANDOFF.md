@@ -670,9 +670,11 @@ actually exercised):
   auto-unified when the window is too narrow with the manual choice kept.
   A changed Markdown file has an eye button beside its name (and `m`) that
   opens a rendered preview of the changed blocks under the header; the diff
-  stays below it. Known gaps: emphasis does not slant (no italic cut of
-  Inter is embedded), relative links and images do not resolve, and the
-  preview does not grow when the diff below expands unchanged lines.
+  stays below it. Known gaps: emphasis inside a heading or inside
+  strong text slants but drops to the regular weight (only the regular
+  italic cut of Inter is embedded), relative links and images do not
+  resolve, and the preview does not grow when the diff below expands
+  unchanged lines.
 - Comments: cards in the mockup's style with hash and line label, reaction
   chips and the smile-plus picker, and icon-only actions with tooltips -
   Edit (pencil), per-comment Copy as prompt (clipboard), Archive (box; own
