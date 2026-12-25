@@ -563,7 +563,10 @@ actually exercised):
 - Symbol navigation (`app/symbols.rs`): after each load a background task
   builds two symbol views - the comparison's base for the left side, the
   shown revision (or the branch tip with the uncommitted files overlaid)
-  for the right. With Cmd/Ctrl held, the name under the pointer becomes a
+  for the right. While that task runs the footer shows a "Loading Symbols"
+  background-activity indicator (see below); the review is fully interactive
+  meanwhile, only Cmd/Ctrl-hover stays inert until the views land. With
+  Cmd/Ctrl held, the name under the pointer becomes a
   link when it resolves (`name_at`: the reference in that side's view,
   trusted only where the row spells its name). A name that resolves to
   nothing but is imported from another crate gets a card at the pointer
@@ -579,6 +582,13 @@ actually exercised):
   note, an x, no tick and a muted row under the file tree. Every jump
   goes onto the Cmd/Ctrl+[ history; the palette lists "Go back" and
   "Go forward".
+- Footer background-activity indicator (`Activity` enum, `set_activity`,
+  the loop in `render_status_bar`): a reusable right-aligned chip, a label
+  plus an indeterminate `Progress` bar, shown while keyed background work
+  runs. Symbol loading is its first and only user so far ("Loading
+  Symbols"); reloads and PR operations are meant to follow. Keyed, so a
+  re-dispatch is idempotent and a superseded build's stale task clears only
+  its own key. The older `Loading…`/`Publishing…` text is left as it was.
 - Title bar: repository, "changes in X going into Y" with chips, swap,
   split/unified as a segmented icon pair (columns and rows, named on
   hover), wrap and hide-whitespace as icon

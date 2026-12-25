@@ -225,6 +225,7 @@ impl ReviewApp {
         let revision = self.revision;
         let backend = self.backend.clone();
         let index = self.symbols.index.clone();
+        self.set_activity(Activity::Symbols, true, cx);
         self.symbols._build = cx.spawn(async move |this, cx| {
             let built = cx
                 .background_spawn(async move {
@@ -236,6 +237,7 @@ impl ReviewApp {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.set_activity(Activity::Symbols, false, cx);
                 // A newer load is on its way and builds its own.
                 if this.revision != revision {
                     return;
