@@ -33,9 +33,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The owner's Kit fork until longbridge/gpui-kit takes the PRs. The
-# branch stacks the fork's diff features (bulk collapse, per-panel split
-# scrolling, pinned file headers, labeled fold rows, text pointer events)
-# on the v1.1.0 release, so every crate keeps the pinned version; the whole
+# branch stacks the fork's diff features that upstream has not taken
+# (labeled fold rows, the change-navigation mark, scroll_to_top_line, the
+# conflict resolver, expanded_lines) on upstream main at the pinned
+# version; the patch only applies while the versions match, and the whole
 # family must come from one source or two copies of gpui-base collide.
 [patch.crates-io]
 gpui-kit = { git = "https://github.com/sassman/gpui-kit", branch = "diffie-kit-1.1" }

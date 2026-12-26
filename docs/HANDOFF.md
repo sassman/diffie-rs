@@ -942,15 +942,18 @@ On main, in this order, each one small enough to show the owner:
 
 - **The Kit currently comes from the owner's fork.** `[patch.crates-io]`
   in the workspace manifest points every Kit crate at `sassman/gpui-kit`;
-  `Cargo.toml` names the current branch, each branch stacking on the last:
-  `bulk-file-collapse` (`set_files_collapsed`, one rebuild for any number
-  of files), `split-panel-scroll` (per-panel horizontal scrolling),
-  `pinned-file-headers`, `folded-ranges` (`DiffFold` +
-  `DiffState::set_folds`, the labeled click-to-reveal rows the moved-code
-  feature renders), `scroll_to_top_line` (the exact counterpart of
-  `top_line`, which the jump-back restore rides on), and
-  `diff-text-pointer` (the text pointer API symbol navigation rides on,
-  stacked on `sticky-file-headers`). Drop the patch when
+  `Cargo.toml` names the current branch: upstream main at the pinned
+  Kit version, plus what upstream has not taken - `folded-ranges`
+  (`DiffFold` + `DiffState::set_folds`, the labeled click-to-reveal rows
+  the moved-code feature renders), the change-navigation mark,
+  `scroll_to_top_line` (which the jump-back restore rides on), the
+  conflict resolver, and `expanded_lines` (which the Markdown preview
+  follows). Bulk collapse, pinned file headers, span highlights and the
+  text pointer API come from upstream now; the fork's per-panel
+  horizontal scrolling in split view was not taken upstream and is gone.
+  The move from Kit 0.9.1 to 1.1.0 compiled after two changes in
+  `main.rs` and passes `just ci-check`, but **has not been seen on
+  screen** beyond the first frame. Drop the patch when
   upstream ships them.
 - **Moved-code folds.** `diffie_core::moved::moved_blocks(&patch.text)`
   pairs whole verbatim-moved runs - a complete removal run whose full
