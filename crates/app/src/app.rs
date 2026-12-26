@@ -750,7 +750,7 @@ struct Loaded {
     reviews: ReviewSet,
     review_path: PathBuf,
     patch: ScopedPatch,
-    markdown: HashMap<String, markdown::Preview>,
+    markdown: HashMap<String, Arc<markdown::Source>>,
     files: Vec<DiffFile>,
     runs: Vec<ChangedRun>,
     blobs: HashMap<String, Option<Oid>>,
@@ -996,9 +996,12 @@ struct PerReview {
     resolved: Option<Resolved>,
     commits: Arc<Vec<Commit>>,
     files: Arc<Vec<FileSummary>>,
-    markdown: HashMap<String, markdown::Preview>,
+    markdown: HashMap<String, Arc<markdown::Source>>,
     /// The files whose preview the reviewer opened.
     markdown_shown: HashSet<String>,
+    /// Open previews grown by lines disclosed in the diff, each with the
+    /// disclosure it was cut for.
+    markdown_grown: HashMap<String, (markdown::Revealed, markdown::Preview)>,
     branch: Vec<(String, Option<Oid>)>,
     touched: HashMap<String, Vec<Oid>>,
     new_side: Option<NewSide>,
@@ -1115,6 +1118,7 @@ impl PerReview {
             files: Arc::default(),
             markdown: HashMap::new(),
             markdown_shown: HashSet::new(),
+            markdown_grown: HashMap::new(),
             branch: Vec::new(),
             touched: HashMap::new(),
             new_side: None,
@@ -1337,6 +1341,7 @@ impl ReviewApp {
             cx.observe(&diff, |this, _, cx| {
                 // Expanding an image file is what asks for its pictures.
                 this.sync_pictures(cx);
+                this.sync_markdown(cx);
                 cx.notify();
             }),
             cx.subscribe(&diff, |this, _, event: &DiffEvent, cx| {
@@ -1526,6 +1531,7 @@ impl ReviewApp {
                     .map(|file| file.path.clone())
                     .collect();
                 self.review.markdown = loaded.markdown;
+                self.review.markdown_grown.clear();
                 self.review
                     .markdown_shown
                     .retain(|path| self.review.markdown.contains_key(path));
@@ -3963,7 +3969,7 @@ impl ReviewApp {
                         changed_code_comments: tally.map_or(0, |tally| tally.changed_since),
                         orphan: file.state == FileState::NotInComparison,
                         definition: None,
-                        markdown: self.review.markdown.get(&file.path).cloned(),
+                        markdown: self.markdown_preview(&file.path),
                         markdown_shown: self.review.markdown_shown.contains(&file.path),
                         forecast: self
                             .review

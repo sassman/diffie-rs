@@ -307,15 +307,18 @@ Decided:
 - The file panel is condensed, not spacious.
 - A changed Markdown file offers a rendered preview of its changes. It
   opens under the file header and the diff stays below it, so unchanged
-  lines can still be expanded there. The control is not called "Read": the
-  owner found that name counter-intuitive (2026-12-25).
+  lines can still be expanded there, and the preview follows: lines
+  disclosed in the diff join the preview (the owner reported their absence
+  as a bug, 2026-12-26). The control is not called "Read": the owner found
+  that name counter-intuitive (2026-12-25).
 
 Assumed, for the Markdown preview: an icon-only eye button beside the file
 name and the `m` key toggle it, per file, and it starts closed. It shows the
 new side only, as whole blocks (a table, list or code fence is never cut),
 with a short neighbouring block either side and the heading above; a quiet
 "N unchanged lines" note stands for what lies between excerpts. A long table or list
-shows only its head and the changed rows or items. The preview is a reading
+shows only its head and the changed rows or items. Lines disclosed in the
+diff bring their whole blocks, untrimmed and without neighbours. The preview is a reading
 surface and the one exception to the tight sizing below: 15 px text in the
 interface font and a column of about 70 characters. Dark themes give each
 heading level a colour, after the owner's Obsidian with Gruvbox as the named

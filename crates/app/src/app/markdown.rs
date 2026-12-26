@@ -36,8 +36,30 @@ pub(super) struct Excerpt {
 /// A file's excerpts, shared between the load and every frame's snapshot.
 pub(super) type Preview = Arc<[Excerpt]>;
 
+/// Unchanged lines the reviewer disclosed in the diff, as inclusive line
+/// numbers of the new side.
+pub(super) type Revealed = Vec<(usize, usize)>;
+
+/// What a file's preview is cut from. The hunks stay so the preview can
+/// follow the diff when the reviewer discloses unchanged lines there.
+pub(super) struct Source {
+    hunks: Vec<Hunk>,
+    /// The preview while nothing is disclosed, which is the usual case.
+    plain: Preview,
+}
+
+impl Source {
+    pub(super) fn preview(&self, revealed: &[(usize, usize)]) -> Preview {
+        if revealed.is_empty() {
+            self.plain.clone()
+        } else {
+            excerpts(&self.hunks, revealed).into()
+        }
+    }
+}
+
 /// The previews of the patch's Markdown files that still exist, by path.
-pub(super) fn previews(patch: &str, files: &[DiffFile]) -> HashMap<String, Preview> {
+pub(super) fn previews(patch: &str, files: &[DiffFile]) -> HashMap<String, Arc<Source>> {
     // `sections` and `DiffFile::parse` both keep patch order.
     files
         .iter()
@@ -46,8 +68,9 @@ pub(super) fn previews(patch: &str, files: &[DiffFile]) -> HashMap<String, Previ
             if !is_markdown(file.path()) || file.is_binary() || file.modified_path().is_none() {
                 return None;
             }
-            let excerpts = excerpts(&hunks);
-            (!excerpts.is_empty()).then(|| (file.path().to_string(), excerpts.into()))
+            let plain: Preview = excerpts(&hunks, &[]).into();
+            (!plain.is_empty())
+                .then(|| (file.path().to_string(), Arc::new(Source { hunks, plain })))
         })
         .collect()
 }
@@ -265,7 +288,7 @@ fn is_item(line: &str) -> bool {
 }
 
 /// A block's text as the reader gets it.
-fn block_text(lines: &[(bool, String)], fence_tail: bool) -> String {
+fn block_text(lines: &[(bool, String)], fence_tail: bool, whole: bool) -> String {
     let mut text: Vec<&str> = Vec::new();
     let opener;
     if fence_tail {
@@ -279,7 +302,8 @@ fn block_text(lines: &[(bool, String)], fence_tail: bool) -> String {
     }
     // One changed row or item must not bring a long table or list along:
     // the head and what changed say what the change is.
-    let long = lines.len() > NEIGHBOUR_LINES && lines.iter().any(|(changed, _)| *changed);
+    // A block the reviewer disclosed is one they asked to see in full.
+    let long = !whole && lines.len() > NEIGHBOUR_LINES && lines.iter().any(|(changed, _)| *changed);
     if long && is_table(lines) {
         text.extend(
             lines
@@ -305,7 +329,7 @@ fn block_text(lines: &[(bool, String)], fence_tail: bool) -> String {
     text.join("\n")
 }
 
-fn excerpts(hunks: &[Hunk]) -> Vec<Excerpt> {
+fn excerpts(hunks: &[Hunk], revealed: &[(usize, usize)]) -> Vec<Excerpt> {
     let mut excerpts = Vec::new();
     // The file line after the previous excerpt's last one.
     let mut next_line = 1;
@@ -357,7 +381,18 @@ fn excerpts(hunks: &[Hunk]) -> Vec<Excerpt> {
                 shown[index + 1] = true;
             }
         }
-        let shown = |index: usize| shown[index];
+        // Disclosed lines bring their blocks and nothing around them: the
+        // reviewer chose that range.
+        let disclosed: Vec<bool> = blocks
+            .iter()
+            .map(|block| {
+                let (first, last) = (hunk.start + block.start, hunk.start + block.end - 1);
+                revealed
+                    .iter()
+                    .any(|(low, high)| *low <= last && first <= *high)
+            })
+            .collect();
+        let shown = |index: usize| shown[index] || disclosed[index];
         let mut index = 0;
         while index < blocks.len() {
             if !shown(index) {
@@ -374,7 +409,11 @@ fn excerpts(hunks: &[Hunk]) -> Vec<Excerpt> {
                 skipped: start_line.saturating_sub(next_line),
                 text: (first..=index)
                     .map(|block| {
-                        block_text(&hunk.lines[blocks[block].clone()], fence_tail && block == 0)
+                        block_text(
+                            &hunk.lines[blocks[block].clone()],
+                            fence_tail && block == 0,
+                            disclosed[block],
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n")
@@ -410,7 +449,45 @@ impl ReviewApp {
         if !self.review.markdown_shown.remove(path) {
             self.review.markdown_shown.insert(path.to_string());
         }
+        self.sync_markdown(cx);
         cx.notify();
+    }
+
+    /// Re-cuts the open previews whose file had unchanged lines disclosed
+    /// or put away in the diff, so the page shows what the diff shows.
+    pub(super) fn sync_markdown(&mut self, cx: &App) {
+        let diff = self.diff.read(cx);
+        let review = &mut self.review;
+        review
+            .markdown_grown
+            .retain(|path, _| review.markdown_shown.contains(path));
+        for path in &review.markdown_shown {
+            let Some(source) = review.markdown.get(path) else {
+                continue;
+            };
+            let revealed = diff.expanded_lines(path, DiffSide::Modified);
+            if revealed.is_empty() {
+                review.markdown_grown.remove(path);
+            } else if review
+                .markdown_grown
+                .get(path)
+                .is_none_or(|(known, _)| *known != revealed)
+            {
+                let preview = source.preview(&revealed);
+                review
+                    .markdown_grown
+                    .insert(path.clone(), (revealed, preview));
+            }
+        }
+    }
+
+    /// The preview of `path` as it stands: grown by what the diff
+    /// discloses, or the plain cut.
+    pub(super) fn markdown_preview(&self, path: &str) -> Option<Preview> {
+        match self.review.markdown_grown.get(path) {
+            Some((_, preview)) => Some(preview.clone()),
+            None => Some(self.review.markdown.get(path)?.preview(&[])),
+        }
     }
 
     /// The current file, when it has a preview to toggle.
@@ -579,9 +656,69 @@ index 1111111..2222222 100644
         let patch = format!("{HEADER}{hunks}");
         let files = DiffFile::parse(&patch).unwrap();
         previews(&patch, &files)["README.md"]
+            .preview(&[])
             .iter()
             .map(|excerpt| (excerpt.skipped, excerpt.text.to_string()))
             .collect()
+    }
+
+    fn grown(hunks: &str, revealed: &[(usize, usize)]) -> Vec<(usize, String)> {
+        let patch = format!("{HEADER}{hunks}");
+        let files = DiffFile::parse(&patch).unwrap();
+        previews(&patch, &files)["README.md"]
+            .preview(revealed)
+            .iter()
+            .map(|excerpt| (excerpt.skipped, excerpt.text.to_string()))
+            .collect()
+    }
+
+    const FAR_APART: &str = "@@ -1,14 +1,14 @@
+-# Old title
++# New title
+ 
+ First paragraph.
+ 
+ Second paragraph.
+ 
+ | Key | Use |
+ | --- | --- |
+ | a | one |
+ | b | two |
+ 
+ Third paragraph.
+ 
+ Last paragraph.
+";
+
+    #[test]
+    fn lines_disclosed_in_the_diff_bring_their_whole_blocks() {
+        assert_eq!(
+            grown(FAR_APART, &[]),
+            [(0, "# New title\n\nFirst paragraph.".to_string())]
+        );
+        // Line 9 sits inside the table: the table comes whole, its
+        // neighbours do not.
+        assert_eq!(
+            grown(FAR_APART, &[(9, 9)]),
+            [
+                (0, "# New title\n\nFirst paragraph.".to_string()),
+                (
+                    3,
+                    "| Key | Use |\n| --- | --- |\n| a | one |\n| b | two |".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_disclosure_next_to_an_excerpt_joins_it() {
+        assert_eq!(
+            grown(FAR_APART, &[(4, 6)]),
+            [(
+                0,
+                "# New title\n\nFirst paragraph.\n\nSecond paragraph.".to_string()
+            )]
+        );
     }
 
     #[test]
