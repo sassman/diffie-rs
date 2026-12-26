@@ -3,6 +3,21 @@
    warm ink, glass cards, aurora radials behind the hero only. Amber, not
    blue - the accent is the eagle's eye. */
 
+/* The latin subsets, served from here: a stylesheet on a font host blocks
+   the first paint on a second connection. Both files are variable. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(assets/fonts/ibm-plex-sans-latin.woff2) format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400 500;
+  font-display: swap;
+  src: url(assets/fonts/jetbrains-mono-latin.woff2) format("woff2");
+}
+
 :root {
   --ink: #0b0a08;
   --ink-soft: #15110a;

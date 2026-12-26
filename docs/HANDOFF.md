@@ -287,7 +287,11 @@ website/                      the product page: static HTML and CSS, no
                               build step; assets/ holds the brand mark, the
                               hero capture in two widths, and the focused
                               demo clips with a poster each (re-encoded from
-                              demo-footage/ to the size they are shown at)
+                              demo-footage/ to the size they are shown at);
+                              pictures are WebP, bar the PNG hero that link
+                              previews fetch; fonts/ serves both typefaces
+                              from the site itself; robots.txt and
+                              sitemap.xml sit beside the page
 ```
 
 ## The core in one page
