@@ -10,6 +10,8 @@
       "mono_font.size": 12.5,
       "colors": {
         "chart.4": "#b45309",
+        "link": "#2458c5",
+        "link.hover": "#1b47a3",
         "base.blue.light": "#2458c5"
       }
     }
