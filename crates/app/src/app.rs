@@ -368,6 +368,14 @@ fn diff_side(side: Side) -> DiffSide {
     }
 }
 
+/// [`diff_side`] the other way round.
+fn review_side(side: DiffSide) -> Side {
+    match side {
+        DiffSide::Original => Side::Old,
+        DiffSide::Modified => Side::New,
+    }
+}
+
 /// Per-theme fills the Kit has no tokens for, in one table so adding a theme
 /// means extending one match.
 struct ThemePalette {
@@ -3385,11 +3393,7 @@ impl ReviewApp {
             text
         });
         let path = range.path().to_string();
-        let side = if range.end_side() == DiffSide::Original {
-            Side::Old
-        } else {
-            Side::New
-        };
+        let side = review_side(range.end_side());
         let line = range.end();
         let lines = if range.side() == range.end_side() {
             range.end().abs_diff(range.start()) + 1
@@ -8213,14 +8217,7 @@ fn first_line_of(
     runs: &[ChangedRun],
 ) -> Landing {
     // Already in tree order, like the patch's files.
-    let paths: Vec<&str> = patch
-        .files
-        .iter()
-        .filter(|file| {
-            file.state != FileState::UnchangedSinceReview
-                && file.state != FileState::NotInComparison
-        })
-        .map(|file| file.path.as_str())
+    let paths: Vec<&str> = paths_with_rows(patch)
         .filter(|path| touched.get(*path).is_some_and(|ids| ids.contains(commit)))
         .collect();
     // A synthetic new side has no blame, so the commit's own tree is
@@ -8236,13 +8233,7 @@ fn first_line_of(
     ) -> impl Iterator<Item = (Side, usize)> + 'a {
         runs.iter()
             .filter(move |run| run.path.as_ref() == path)
-            .map(|run| {
-                let side = match run.side {
-                    DiffSide::Original => Side::Old,
-                    _ => Side::New,
-                };
-                (side, run.start)
-            })
+            .map(|run| (review_side(run.side), run.start))
     }
     for path in &paths {
         // A path gone at `rev` has no blame; the next file may.
@@ -8271,6 +8262,20 @@ fn first_line_of(
     }
 }
 
+/// The files whose diff rows come from the repository: a ticked-unchanged
+/// file is a bare header, and an orphan entry is anchored by snippet
+/// synthesis, never by blame.
+fn paths_with_rows(patch: &ScopedPatch) -> impl Iterator<Item = &str> {
+    patch
+        .files
+        .iter()
+        .filter(|file| {
+            file.state != FileState::UnchangedSinceReview
+                && file.state != FileState::NotInComparison
+        })
+        .map(|file| file.path.as_str())
+}
+
 fn place_all(
     backend: &dyn ReviewBackend,
     reviews: &ReviewSet,
@@ -8278,16 +8283,7 @@ fn place_all(
     in_scope: &HashSet<Oid>,
     uncommitted: bool,
 ) -> Result<Vec<Placed>, diffie_core::BackendError> {
-    let shown: HashSet<&str> = patch
-        .files
-        .iter()
-        // Orphan entries are anchored by snippet synthesis, never by blame.
-        .filter(|file| {
-            file.state != FileState::UnchangedSinceReview
-                && file.state != FileState::NotInComparison
-        })
-        .map(|file| file.path.as_str())
-        .collect();
+    let shown: HashSet<&str> = paths_with_rows(patch).collect();
     let mut blames: HashMap<String, Vec<BlameLine>> = HashMap::new();
     let mut regions: HashMap<(Oid, String), Option<Vec<ChangedRegion>>> = HashMap::new();
     let mut placed = Vec::new();
