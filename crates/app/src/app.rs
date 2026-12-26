@@ -3332,7 +3332,9 @@ impl ReviewApp {
         let known = self.review.commits.iter().any(|c| c.id == commit);
         let unpicked =
             self.review.scope == ScopeKind::Custom && !self.review.picked.contains(&commit);
-        if !known || unpicked {
+        // A load in flight will replace the view the landing would be read
+        // from, so it carries the landing too.
+        if !known || unpicked || self.loading {
             if unpicked {
                 self.review.picked.push(commit.clone());
             }
@@ -8278,11 +8280,10 @@ fn first_line_of(
         NewSide::Commit(rev) => rev,
         NewSide::Synthetic => commit,
     };
-    let shown = |path: &str, side: Side| {
-        let path = path.to_string();
+    fn added<'a>(runs: &'a [ChangedRun], path: &'a str) -> impl Iterator<Item = &'a ChangedRun> {
         runs.iter()
-            .filter(move |run| run.path.as_ref() == path && review_side(run.side) == side)
-    };
+            .filter(move |run| run.path.as_ref() == path && run.side == DiffSide::Modified)
+    }
     for path in &paths {
         // A path gone at `rev` has no blame; the next file may.
         let Some(line) = backend
@@ -8296,10 +8297,10 @@ fn first_line_of(
         // The blamed line need not be a row: the numbering may be off, and
         // a diff that ignores whitespace drops lines blame still counts.
         // The nearest change the view shows takes the landing then.
-        let line = if shown(path, Side::New).any(|run| (run.start..=run.end).contains(&line)) {
+        let line = if added(runs, path).any(|run| (run.start..=run.end).contains(&line)) {
             Some(line)
         } else {
-            shown(path, Side::New)
+            added(runs, path)
                 .map(|run| run.start)
                 .min_by_key(|start| start.abs_diff(line))
         };

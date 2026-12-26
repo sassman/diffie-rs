@@ -82,12 +82,23 @@ type Fence = (u8, usize);
 fn tokens(text: &str) -> Vec<Token> {
     let mut found = Vec::new();
     let mut fence: Option<Fence> = None;
+    // The backticks of a code span still open at a line's end.
+    let mut span: Option<usize> = None;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
         let body = unquoted(line);
         let start = start + (line.len() - body.len());
+        if let Some(ticks) = span {
+            // A blank line ends the paragraph and the span with it.
+            span = match closing_run(body, ticks) {
+                Some(end) => scan_line(&body[end..], start + end, &mut found),
+                None if body.trim().is_empty() => None,
+                None => span,
+            };
+            continue;
+        }
         let indent = body.len() - body.trim_start_matches(' ').len();
         let marker = fence_marker(body.trim_start());
         match (fence, marker) {
@@ -96,7 +107,7 @@ fn tokens(text: &str) -> Vec<Token> {
                 if marker.0 != b'`' || !info.contains('`') {
                     fence = Some(marker);
                 } else {
-                    scan_line(body, start, &mut found);
+                    span = scan_line(body, start, &mut found);
                 }
             }
             (Some(open), Some((close, info)))
@@ -110,7 +121,7 @@ fn tokens(text: &str) -> Vec<Token> {
             // showing link markup inside code.
             (Some(_), _) => {}
             (None, None) if indent >= 4 || body.starts_with('\t') => {}
-            (None, None) => scan_line(body, start, &mut found),
+            (None, None) => span = scan_line(body, start, &mut found),
         }
     }
     found
@@ -141,7 +152,27 @@ fn fence_marker(line: &str) -> Option<(Fence, &str)> {
     (len >= 3).then(|| ((marker, len), &line[len..]))
 }
 
-fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
+/// Where the first run of exactly `ticks` backticks in `text` ends.
+fn closing_run(text: &str, ticks: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let run = bytes[at..].iter().take_while(|byte| **byte == b'`').count();
+        at += run;
+        if run == ticks {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// Collects one line's tokens. Returns the backticks of a code span the
+/// line leaves open: what follows is code until as many close it.
+fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
@@ -149,10 +180,10 @@ fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
             b'`' => {
                 let ticks = bytes[at..].iter().take_while(|byte| **byte == b'`').count();
                 let open = at + ticks;
-                let Some(len) = line[open..].find(&line[at..open]) else {
-                    at = open;
-                    continue;
+                let Some(end) = closing_run(&line[open..], ticks) else {
+                    return Some(ticks);
                 };
+                let len = end - ticks;
                 let inner = &line[open..open + len];
                 let name = inner.trim();
                 if is_hex_name(name) {
@@ -163,7 +194,7 @@ fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
                         name: name_start..name_start + name.len(),
                     });
                 }
-                at = open + len + ticks;
+                at = open + end;
             }
             // An existing link keeps its own target, text included. A
             // bracket that opens no link is plain text.
@@ -212,6 +243,7 @@ fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
             _ => at += 1,
         }
     }
+    None
 }
 
 #[cfg(test)]
@@ -263,6 +295,7 @@ mod tests {
             "1a2b3c4_x",
             "`git show 1a2b3c4`",
             "`unclosed 1a2b3c4x",
+            "`unclosed 1a2b3c4",
         ] {
             assert!(revision_candidates(text).is_empty(), "{text}");
             assert_eq!(linked(text), text);
@@ -308,6 +341,21 @@ mod tests {
         ] {
             assert_eq!(linked(text), text, "{text}");
         }
+    }
+
+    #[test]
+    fn a_code_span_may_cross_lines() {
+        assert_eq!(
+            linked("see `git show\n1a2b3c4` for 5d6e7f8\n\n1a2b3c4"),
+            "see `git show\n1a2b3c4` for [5d6e7f8](diffie-rev:5d6e7f8)\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
+        );
+        // Left open, it ends with its paragraph.
+        assert_eq!(
+            linked("a ` stray\n1a2b3c4\n\n1a2b3c4"),
+            "a ` stray\n1a2b3c4\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
+        );
+        // A longer run inside does not close a shorter one.
+        assert_eq!(linked("` ``1a2b3c4 `"), "` ``1a2b3c4 `");
     }
 
     #[test]
