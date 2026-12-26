@@ -477,14 +477,18 @@ Assumed:
 - A revision link follows on a plain click as well as Cmd/Ctrl-click: a
   link that is always drawn as one and ignores the plain click reads as
   broken (issue #28 asked for Cmd-click only).
-- Following a revision link reloads the comparison once, so a commit the
-  branch gained since the last load is found. In the Custom scope the
-  commit joins the picks; New for me and Whole branch already cover every
-  commit and keep their scope - "one scope rules the view". The view then
-  lands on the first line the commit wrote that is still shown; where the
-  new side is a combined tree, on the shown change nearest to it. A commit
-  outside the comparison leaves the view alone and says so in the status
-  bar.
+- Following a revision link costs a reload only when the view lacks the
+  commit. In the Custom scope a commit outside the picks joins them; New
+  for me and Whole branch already cover every commit and keep their
+  scope - "one scope rules the view". A name the last load did not know
+  is looked up in the branch's current commits first, so a commit gained
+  since is found, and one outside the comparison leaves the view - and a
+  comment being typed - alone and says so in the status bar. The view
+  lands on the first line the commit wrote that is still shown, else on
+  the shown change nearest to it.
+- A link in comment text opens only `http` and `https` targets. The text
+  comes from colleagues' files and from agents, and any other scheme
+  would have the system launch something.
 - In split view a comment sits under the side it belongs to.
 - Other-revision comments are visually quieter (dashed, dimmed). Changed-since
   cards are dashed too, in the warning tint, and keep their reaction and

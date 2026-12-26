@@ -72,29 +72,73 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// An open fenced code block: its marker character and how many of them
+/// opened it. Only as many of the same close it again.
+type Fence = (u8, usize);
+
 /// The scan works on bytes: everything it matches is ASCII, and a UTF-8
 /// continuation byte is never an ASCII one, so every range it reports
 /// lies on character boundaries.
 fn tokens(text: &str) -> Vec<Token> {
     let mut found = Vec::new();
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<Fence> = None;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
-        let trimmed = line.trim_start();
-        let marker = ["```", "~~~"]
-            .into_iter()
-            .find(|marker| trimmed.starts_with(marker));
+        let body = unquoted(line);
+        let start = start + (line.len() - body.len());
+        let indent = body.len() - body.trim_start_matches(' ').len();
+        let marker = fence_marker(body.trim_start());
         match (fence, marker) {
-            (None, Some(marker)) => fence = Some(marker),
-            (Some(open), Some(marker)) if open == marker => fence = None,
-            (None, None) => scan_line(line, start, &mut found),
-            // Code in a fence is quoted, not prose: a hash there is data.
+            (None, Some((marker, info))) => {
+                // A backtick in the info string makes it a code span.
+                if marker.0 != b'`' || !info.contains('`') {
+                    fence = Some(marker);
+                } else {
+                    scan_line(body, start, &mut found);
+                }
+            }
+            (Some(open), Some((close, info)))
+                if open.0 == close.0 && close.1 >= open.1 && info.trim().is_empty() =>
+            {
+                fence = None;
+            }
+            // Code is quoted, not prose: a hash there is data. Four spaces
+            // of indent make a code block too - or a deeply nested list
+            // item, which then goes without links rather than risk
+            // showing link markup inside code.
             (Some(_), _) => {}
+            (None, None) if indent >= 4 || body.starts_with('\t') => {}
+            (None, None) => scan_line(body, start, &mut found),
         }
     }
     found
+}
+
+/// `line` without the `>` markers of the block quotes it sits in.
+fn unquoted(line: &str) -> &str {
+    let mut rest = line;
+    loop {
+        let trimmed = rest.trim_start_matches(' ');
+        // Past three spaces a `>` is code, not a quote.
+        match trimmed.strip_prefix('>') {
+            Some(inner) if rest.len() - trimmed.len() < 4 => {
+                rest = inner.strip_prefix(' ').unwrap_or(inner);
+            }
+            _ => return rest,
+        }
+    }
+}
+
+/// The fence `line` opens or closes, with what follows the marker.
+fn fence_marker(line: &str) -> Option<(Fence, &str)> {
+    let marker = *line.as_bytes().first()?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let len = line.bytes().take_while(|byte| *byte == marker).count();
+    (len >= 3).then(|| ((marker, len), &line[len..]))
 }
 
 fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
@@ -121,13 +165,19 @@ fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) {
                 }
                 at = open + len + ticks;
             }
-            // An existing link keeps its own target, text included.
+            // An existing link keeps its own target, text included. A
+            // bracket that opens no link is plain text.
             b'[' => {
                 at = line[at..]
-                    .find("](")
-                    .and_then(|label| {
-                        let target = at + label + 2;
-                        line[target..].find(')').map(|close| target + close + 1)
+                    .find(']')
+                    .map(|close| at + close + 1)
+                    .and_then(|after| {
+                        match bytes.get(after) {
+                            Some(b'(') => line[after..].find(')'),
+                            Some(b'[') => line[after..].find(']'),
+                            _ => None,
+                        }
+                        .map(|end| after + end + 1)
                     })
                     .unwrap_or(at + 1);
             }
@@ -242,6 +292,51 @@ mod tests {
             linked("```\n1a2b3c4\n```\n1a2b3c4\n"),
             "```\n1a2b3c4\n```\n[1a2b3c4](diffie-rev:1a2b3c4)\n"
         );
+    }
+
+    #[test]
+    fn code_blocks_of_every_kind_stay() {
+        for text in [
+            "    1a2b3c4 fix: thing",
+            "\t1a2b3c4 fix: thing",
+            "> ```\n> 1a2b3c4\n> ```",
+            "  ```\n1a2b3c4\n  ```",
+            // An inner, shorter fence does not close the outer one.
+            "````\n```\n1a2b3c4\n```\n1a2b3c4\n````",
+            // Nor does the other marker, or one with text after it.
+            "```\n~~~\n1a2b3c4\n``` not the end\n1a2b3c4\n```",
+        ] {
+            assert_eq!(linked(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_line_links_like_any_prose() {
+        assert_eq!(
+            linked("> > fixed in 1a2b3c4"),
+            "> > fixed in [1a2b3c4](diffie-rev:1a2b3c4)"
+        );
+    }
+
+    #[test]
+    fn a_code_span_of_three_backticks_is_no_fence() {
+        assert_eq!(
+            linked("```1a2b3c4``` and 5d6e7f8\n1a2b3c4"),
+            "[```1a2b3c4```](diffie-rev:1a2b3c4) and [5d6e7f8](diffie-rev:5d6e7f8)\n[1a2b3c4](diffie-rev:1a2b3c4)"
+        );
+    }
+
+    #[test]
+    fn a_bracket_that_opens_no_link_hides_nothing() {
+        assert_eq!(
+            linked("- [x] fixed in 1a2b3c4, see [docs](https://example.com)"),
+            "- [x] fixed in [1a2b3c4](diffie-rev:1a2b3c4), see [docs](https://example.com)"
+        );
+        assert_eq!(
+            linked("a[0] changed in 1a2b3c4 ([PR](url))"),
+            "a[0] changed in [1a2b3c4](diffie-rev:1a2b3c4) ([PR](url))"
+        );
+        assert_eq!(linked("[1a2b3c4][fix]"), "[1a2b3c4][fix]");
     }
 
     #[test]
