@@ -503,7 +503,7 @@ fn main() {
                     point(px(window.x), px(window.y)),
                     size(px(window.width), px(window.height)),
                 )),
-                None => WindowBounds::centered(size(px(1440.), px(900.)), cx),
+                None => WindowBounds::centered(None, size(px(1440.), px(900.)), cx),
             };
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -521,8 +521,9 @@ fn main() {
                 }
             })
             .detach();
-            // Like every startup failure: say it and exit, never panic.
-            if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
+            // Like every startup failure: say it and exit, never panic. The
+            // window opens asynchronously, so the answer arrives in a task.
+            let opening = gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| {
                     app::ReviewApp::new(
                         backend,
@@ -538,10 +539,14 @@ fn main() {
                         cx,
                     )
                 })
-            }) {
-                eprintln!("could not open the review window: {error}");
-                std::process::exit(1);
-            }
+            });
+            cx.spawn(async move |_| {
+                if let Err(error) = opening.await {
+                    eprintln!("could not open the review window: {error}");
+                    std::process::exit(1);
+                }
+            })
+            .detach();
             cx.activate(true);
         });
 }
