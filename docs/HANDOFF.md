@@ -66,7 +66,9 @@ first code: a working core and a first UI scaffold wired to it.
   Diff's conflict projection (`with_conflicts_read_only` hides the Accept
   commands). The forecast is advisory: a backend that cannot compute it
   loads the review without one. The Cargo patch pulls the fork branch
-  `diff-conflict-resolv2` from GitHub, per the repository rule.
+  `diffie-kit-1.1` from GitHub, per the repository rule: the fork's
+  features rebased onto Kit 1.1.0 (window opening became asynchronous,
+  `WindowBounds::centered` takes a display).
   **A pull-request review resolves its forecast and pushes it** (branch
   `feat/conflict-pr-push`): the Conflicts center opens on the predicted
   merge with the same three-pane resolvers, the Resolved tick stays
@@ -99,7 +101,7 @@ Be exact about this when you report further work.
 | --- | --- |
 | `cargo test -p diffie-core` passes | Verified on macOS on 2026-11-14, after the cleanup; earlier on Linux, git 2.43 |
 | `cargo clippy --workspace --all-targets` is clean with `-D warnings` | Verified on macOS on 2026-11-14 |
-| `cargo check -p diffie` compiles with no warnings | Verified on Linux, Rust 1.97, gpui-kit 0.9.1; again on macOS on 2026-11-14 |
+| `cargo check -p diffie` compiles with no warnings | Verified on Linux, Rust 1.97, gpui-kit 0.9.1; again on macOS on 2026-11-14; on macOS with gpui-kit 1.1.0 on 2026-12-26 |
 | The window opens and renders | Verified on Linux under Xvfb with a software Vulkan driver (lavapipe). Screenshots in `docs/screenshots/` |
 | Driven with simulated clicks and keys (xdotool), on a 6-commit demo repository: commit picker opens; unchecking a commit gives a combined diff with "1 skipped"; line selection; `c` opens the comment box; typing; Cmd/Ctrl+Enter saves; the comment is anchored by blame and reappears after a restart; reaction picker and chips; "Reviewed" by checkbox and by `r`, and after a restart the ticked file leaves the "New for me" diff; `s`; Whole branch; collapse all; light theme | Verified once each, by screenshot and by reading the review file |
 | Everything else interactive: swap, expand all, next and previous file or change, other-revisions toggle with real data, copy as prompt, delete, Escape, scope keys, sidebar toggle, colleagues' files | Not exercised |
@@ -158,6 +160,8 @@ Be exact about this when you report further work.
 | Kit fork additions (`on_text_hover` including the modifier-at-rest case, `on_text_click` and its claim, `has_line`, `DiffFile::excerpts`) | Kit tests with simulated pointer and modifier events, macOS, 2026-11-18. The pointing-hand cursor and the underline style compile and render in those tests; how they look was not seen |
 | Symbol navigation in the window: Cmd-hover link styling and cursor, Cmd-click landing inside the diff with the focus mark, the origin card for a name from another crate, "Copy symbol" in the context menu, the tie dialog, a definition entry (excerpt rows, header note and x, panel row), Cmd+[ back from each, chained jumps inside an entry | Compiled, clippy-clean. The window was started once against this repository and loaded with the views built; **no gesture was exercised** - synthetic mouse events do not reach the handlers (see the orphan row above) |
 | Moved-code folds surviving the earlier-comments toggle (`sync_diff_files` puts them back after `set_files`; before, the toggle dropped them whenever orphan entries existed) | Compiled; not seen on screen |
+| Revision links in comments (issue #28): commits named in a comment or an answer drawn as links; a click adds the commit to a Custom scope's picks and lands on its lines; the status-bar notice for a commit outside the comparison | The rewrite rules are covered by unit tests (`revlink.rs`). Seen on macOS on 2026-12-26 through the Kit's in-process driver (`--features gpui-kit/driver`, `GPUI_KIT_DRIVER`) on a demo repository: link colour and underline in Gruvbox Dark and Light, bare and backticked names, non-commits left as text, the click in Custom scope (picks grow, the view lands on the commit's lines, jump-back returns), the notice. Not seen: New for me and Whole branch clicks, the muted other-revision card, a commit gained since the last load, Windows and Linux |
+| Kit 1.1 (`diffie-kit-1.1`): the diff pane's first frame | Under the driver's hidden window the first frame lays the diff body out with no width (rows and cards one character wide) until a resize or a click; not checked in a visible window, so it may be the driver's doing |
 
 ## Build, run, test
 
@@ -243,6 +247,7 @@ crates/core/src/
   search.rs                   smartcase search over patch text
   moved.rs                    pairs verbatim-moved runs for the diff folds
   review.rs                   review file: comments, reactions, ticks, ReviewSet
+  revlink.rs                  commits named in comment text, as Markdown links
   pr.rs                       --pr: the argument's parsing and the pull
                               request as a forge describes it
   forge.rs                    Forge trait; what a publish sends (`plan`),

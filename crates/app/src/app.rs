@@ -16,6 +16,7 @@ use diffie_core::review::{
     ArchiveFile, NewComment, Placement, ReactionKind, ReviewFile, ReviewInput, ReviewSet,
     ReviewState, Side, as_prompt, map_line, orphan_patches, place,
 };
+use diffie_core::revlink::{link_revisions, linked_revision, revision_candidates};
 use diffie_core::search::{SearchHit, search_patch};
 
 use crate::settings::{LayoutMode, Settings, WindowSettings};
@@ -757,6 +758,11 @@ struct Loaded {
     /// Synthetic snippet files for orphaned threads; joined to the Diff's
     /// set only while the earlier-comments toggle is on.
     orphan_files: Vec<DiffFile>,
+    /// The revisions named in comments that are commits here; only these
+    /// render as links.
+    revisions: HashSet<String>,
+    /// What became of the revision link this load was asked to follow.
+    reveal: Option<Reveal>,
     /// The idle repository's merge forecast, and the marker-bearing
     /// document for each predicted path whose merged text is showable;
     /// both empty during an interrupted operation.
@@ -771,6 +777,24 @@ struct Loaded {
     /// Where a resolution push would go (a pinned review only), or why
     /// nowhere.
     push_remote: Option<std::result::Result<String, String>>,
+}
+
+/// A followed revision link, as the load that carried it settled it.
+struct Reveal {
+    /// The revision as the comment names it.
+    name: String,
+    landing: Landing,
+}
+
+/// Where a followed revision link ends up.
+enum Landing {
+    /// The comparison has no such commit.
+    NoCommit,
+    /// The commit is in scope, but the view shows none of its files.
+    NothingShown,
+    /// A file of the commit, where no line of it could be singled out.
+    File(String),
+    Line(String, Side, usize),
 }
 
 /// What annotation and header callbacks may read. They receive an `App`, not
@@ -1029,6 +1053,12 @@ struct PerReview {
     /// Land on the first open comment after the reload a comment jump
     /// triggered by widening the scope.
     pending_comment_jump: bool,
+    /// The revision link the reviewer clicked, until a load has followed
+    /// it: a load discarded as stale must not lose the click.
+    pending_revision: Option<String>,
+    /// The revisions named in comments that the last load found to be
+    /// commits.
+    revisions: HashSet<String>,
     /// Folders the reviewer closed in the file panel, by full path.
     collapsed_folders: HashSet<String>,
     /// Shift-click anchors on the commit toggled last.
@@ -1101,6 +1131,8 @@ impl PerReview {
             search_cursor: None,
             pending_jump: None,
             pending_comment_jump: false,
+            pending_revision: None,
+            revisions: HashSet::new(),
             collapsed_folders: HashSet::new(),
             last_picked: None,
             hovered_commit: None,
@@ -1415,6 +1447,7 @@ impl ReviewApp {
         let mine = self.review.reviews.as_ref().map(|set| set.mine.clone());
         let generation = self.review_generation;
         let ignore_whitespace = self.ignore_whitespace;
+        let reveal = self.review.pending_revision.clone();
         tracing::debug!(revision, "reload requested");
         self._load = cx.spawn(async move |this, cx| {
             let result = cx
@@ -1424,6 +1457,7 @@ impl ReviewApp {
                         &comparison,
                         &scope,
                         extend_picks,
+                        reveal,
                         mine,
                         ignore_whitespace,
                     );
@@ -1703,6 +1737,11 @@ impl ReviewApp {
                     self.review.comment_cursor = None;
                     self.jump_comment(true, cx);
                 }
+                self.review.revisions = loaded.revisions;
+                self.review.pending_revision = None;
+                if let Some(reveal) = loaded.reveal {
+                    self.follow_reveal(reveal, cx);
+                }
                 if self.review.search_open {
                     self.run_search(cx);
                 }
@@ -1715,6 +1754,7 @@ impl ReviewApp {
                 self.review.placed.clear();
                 self.review.pending_jump = None;
                 self.review.pending_comment_jump = false;
+                self.review.pending_revision = None;
                 self.error = Some(error.into());
             }
         }
@@ -3245,6 +3285,40 @@ impl ReviewApp {
         cx.notify();
     }
 
+    /// A click on a revision link in a comment. One reload does all of
+    /// it - finds the commit, adds it to a custom scope's picks and looks
+    /// up where to land - because the branch may have gained the commit
+    /// since the last load.
+    fn reveal_revision(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.review.pending_revision = Some(name.to_string());
+        self.reload(cx);
+    }
+
+    fn follow_reveal(&mut self, reveal: Reveal, cx: &mut Context<Self>) {
+        let name = reveal.name;
+        match reveal.landing {
+            Landing::Line(path, side, line) => self.show_hit(&path, side, line, cx),
+            Landing::File(path) => self.reveal_file(path.into(), cx),
+            Landing::NothingShown => {
+                self.notice = Some(format!("{name}: nothing of it in this view").into());
+            }
+            Landing::NoCommit => {
+                self.notice = Some(format!("{name}: not in this comparison").into());
+            }
+        }
+    }
+
+    /// Comment text for display, the commits it names as links. Commits
+    /// of the comparison link without waiting for a load, so a comment
+    /// written a moment ago reads like the rest.
+    fn with_revision_links(&self, text: &str) -> SharedString {
+        link_revisions(text.trim_end(), |name| {
+            self.review.revisions.contains(name)
+                || unique_commit(&self.review.commits, name).is_some()
+        })
+        .into()
+    }
+
     fn show_hit(&mut self, path: &str, side: Side, line: usize, cx: &mut Context<Self>) {
         let side = diff_side(side);
         let path = SharedString::from(path.to_string());
@@ -3645,7 +3719,7 @@ impl ReviewApp {
                     show_author,
                     commit: thread.comment.commit.short().to_string().into(),
                     line_label: line_label.into(),
-                    body: thread.comment.body.trim_end().to_string().into(),
+                    body: self.with_revision_links(&thread.comment.body),
                     selection: thread.comment.selection.clone().map(Into::into),
                     other_revision: placed.other_revision,
                     orphan: self
@@ -3664,7 +3738,7 @@ impl ReviewApp {
                         .iter()
                         .map(|(author, reply)| ReplyView {
                             author: SharedString::from((*author).to_string()),
-                            body: SharedString::from(reply.body.trim_end().to_string()),
+                            body: self.with_revision_links(&reply.body),
                             session: reply.session.clone().map(SharedString::from),
                         })
                         .collect(),
@@ -7136,10 +7210,10 @@ fn render_thread(thread: &ThreadView, owner: WeakEntity<ReviewApp>, cx: &mut App
         // Resolving changes nothing but the reaction: question, answers and
         // the respond box all stay - the thread is the record, and hiding
         // the question under its own answers read as losing it.
-        // Markdown, so fenced and backticked code in a comment reads as code.
-        .child(TextView::markdown(
-            SharedString::from(format!("comment-body-{}", thread.id)),
+        .child(comment_text(
+            format!("comment-body-{}", thread.id),
             thread.body.clone(),
+            owner.clone(),
         ))
         .children(thread.replies.iter().enumerate().map(|(index, reply)| {
             // With a session the author line becomes a robot badge: hover
@@ -7179,9 +7253,10 @@ fn render_thread(thread: &ThreadView, owner: WeakEntity<ReviewApp>, cx: &mut App
                 .border_l_2()
                 .border_color(quiet_border)
                 .child(h_flex().child(author))
-                .child(TextView::markdown(
-                    SharedString::from(format!("reply-{}-{index}", thread.id)),
+                .child(comment_text(
+                    format!("reply-{}-{index}", thread.id),
                     reply.body.clone(),
+                    owner.clone(),
                 ))
         }))
         // A conversation invites the next word: under an open thread with
@@ -7243,6 +7318,24 @@ fn render_thread(thread: &ThreadView, owner: WeakEntity<ReviewApp>, cx: &mut App
             .into_any_element();
     }
     wrapped.into_any_element()
+}
+
+/// A comment's or an answer's text. Markdown, so fenced and backticked
+/// code reads as code; a revision link goes to its commit in the review
+/// instead of a browser.
+fn comment_text(id: String, text: SharedString, owner: WeakEntity<ReviewApp>) -> TextView {
+    TextView::markdown(SharedString::from(id), text).on_link_click(move |url, event, _, cx| {
+        // The Kit hands over every button; only the primary one follows.
+        if !event.standard_click() {
+            return;
+        }
+        match linked_revision(url) {
+            Some(name) => {
+                let _ = owner.update(cx, |this, cx| this.reveal_revision(name, cx));
+            }
+            None => cx.open_url(url),
+        }
+    })
 }
 
 fn render_draft(snapshot: &Snapshot, owner: WeakEntity<ReviewApp>, cx: &mut App) -> AnyElement {
@@ -7704,6 +7797,7 @@ fn load(
     comparison: &Comparison,
     scope: &Scope,
     extend_picks: bool,
+    reveal: Option<String>,
     mine: Option<ReviewFile>,
     ignore_whitespace: bool,
 ) -> Result<Loaded, String> {
@@ -7813,16 +7907,36 @@ fn load(
     let commits = backend.commits(&resolved).map_err(text)?;
     // Only now is it known what HEAD gained; the caller could only say
     // whether its picks meant "everything".
-    let scope = match scope {
+    let requested = scope;
+    // A followed revision link is matched against this fresh list, which
+    // is how a commit the branch gained since the last load is found.
+    let wanted = reveal
+        .as_deref()
+        .and_then(|name| unique_commit(&commits, name))
+        .cloned();
+    let scope = match requested {
         Scope::Commits { uncommitted, .. } if extend_picks => Scope::Commits {
             picked: commits.iter().map(|commit| commit.id.clone()).collect(),
+            uncommitted: *uncommitted,
+        },
+        // The link adds its commit to a hand-picked scope. The other two
+        // scopes already cover every commit and stay as they are.
+        Scope::Commits {
+            picked,
+            uncommitted,
+        } => Scope::Commits {
+            picked: picked
+                .iter()
+                .chain(wanted.iter().filter(|id| !picked.contains(id)))
+                .cloned()
+                .collect(),
             uncommitted: *uncommitted,
         },
         other => other.clone(),
     };
     let scope = &scope;
     let picked = match scope {
-        Scope::Commits { picked, .. } if extend_picks => Some(picked.clone()),
+        Scope::Commits { picked, .. } if scope != requested => Some(picked.clone()),
         _ => None,
     };
     let author = backend.author_name().map_err(text)?;
@@ -7929,6 +8043,13 @@ fn load(
         .map_err(text)?
         .into_iter()
         .collect();
+    let reveal = reveal.map(|name| Reveal {
+        name,
+        landing: wanted.as_ref().map_or(Landing::NoCommit, |commit| {
+            first_line_of(backend, commit, &patch, &touched, &runs)
+        }),
+    });
+    let revisions = named_revisions(backend, &reviews, &commits);
     let in_scope: HashSet<Oid> = match scope {
         Scope::Commits { picked, .. } => picked.iter().cloned().collect(),
         _ => commits.iter().map(|commit| commit.id.clone()).collect(),
@@ -8036,7 +8157,118 @@ fn load(
         placed,
         moved,
         orphan_files,
+        revisions,
+        reveal,
     })
+}
+
+/// The commit `name` abbreviates, when it abbreviates exactly one.
+fn unique_commit<'a>(commits: &'a [Commit], name: &str) -> Option<&'a Oid> {
+    let mut matches = commits
+        .iter()
+        .filter(|commit| commit.id.as_str().starts_with(name));
+    match (matches.next(), matches.next()) {
+        (Some(commit), None) => Some(&commit.id),
+        _ => None,
+    }
+}
+
+/// The revision-shaped words in comments and answers that name a commit.
+/// One outside the comparison counts too: its link then says so on a
+/// click, and finds the commit once the branch has gained it.
+fn named_revisions(
+    backend: &dyn ReviewBackend,
+    reviews: &ReviewSet,
+    commits: &[Commit],
+) -> HashSet<String> {
+    let mut checked: HashMap<&str, bool> = HashMap::new();
+    let threads = reviews.threads();
+    let texts = threads.iter().flat_map(|thread| {
+        std::iter::once(thread.comment.body.as_str())
+            .chain(thread.replies.iter().map(|(_, reply)| reply.body.as_str()))
+    });
+    for name in texts.flat_map(revision_candidates) {
+        checked.entry(name).or_insert_with(|| {
+            unique_commit(commits, name).is_some()
+                // An ambiguous or unreadable name is no link.
+                || backend.revision_exists(name).unwrap_or(false)
+        });
+    }
+    checked
+        .into_iter()
+        .filter(|(_, is_commit)| *is_commit)
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// Where a followed revision link lands: the first line `commit` wrote
+/// that the view still shows, in the first of its files in tree order.
+/// With nothing of the commit left standing, the file's first change
+/// stands in.
+fn first_line_of(
+    backend: &dyn ReviewBackend,
+    commit: &Oid,
+    patch: &ScopedPatch,
+    touched: &HashMap<String, Vec<Oid>>,
+    runs: &[ChangedRun],
+) -> Landing {
+    // Already in tree order, like the patch's files.
+    let paths: Vec<&str> = patch
+        .files
+        .iter()
+        .filter(|file| {
+            file.state != FileState::UnchangedSinceReview
+                && file.state != FileState::NotInComparison
+        })
+        .map(|file| file.path.as_str())
+        .filter(|path| touched.get(*path).is_some_and(|ids| ids.contains(commit)))
+        .collect();
+    // A synthetic new side has no blame, so the commit's own tree is
+    // asked instead. Its numbering can be off by what the view combines
+    // around it, and the nearest change the view shows takes the landing.
+    let (rev, exact) = match &patch.new_side {
+        NewSide::Commit(rev) => (rev, true),
+        NewSide::Synthetic => (commit, false),
+    };
+    fn shown<'a>(
+        runs: &'a [ChangedRun],
+        path: &'a str,
+    ) -> impl Iterator<Item = (Side, usize)> + 'a {
+        runs.iter()
+            .filter(move |run| run.path.as_ref() == path)
+            .map(|run| {
+                let side = match run.side {
+                    DiffSide::Original => Side::Old,
+                    _ => Side::New,
+                };
+                (side, run.start)
+            })
+    }
+    for path in &paths {
+        // A path gone at `rev` has no blame; the next file may.
+        let written = backend
+            .blame(rev, path)
+            .ok()
+            .and_then(|lines| lines.into_iter().find(|line| line.origin.commit == *commit))
+            .map(|line| line.final_line);
+        let landing = match written {
+            Some(line) if exact => Some((Side::New, line)),
+            Some(line) => shown(runs, path)
+                .filter(|(side, _)| *side == Side::New)
+                .min_by_key(|(_, start)| start.abs_diff(line)),
+            None => None,
+        };
+        if let Some((side, line)) = landing {
+            return Landing::Line(path.to_string(), side, line);
+        }
+    }
+    let Some(path) = paths.first() else {
+        return Landing::NothingShown;
+    };
+    match shown(runs, path).next() {
+        Some((side, line)) => Landing::Line(path.to_string(), side, line),
+        None => Landing::File(path.to_string()),
+    }
 }
 
 fn place_all(
