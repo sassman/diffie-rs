@@ -1,0 +1,44 @@
+# diffie
+
+> diffie is a free, open-source (MIT) native desktop app for reviewing git changes commit by commit: a teammate's pull request, a contributor's branch, or what a coding agent wrote. The reviewer comments on lines and selections, the author or an agent answers, and the reviewer decides what is done.
+
+diffie is written in Rust with GPUI. It is an early alpha, built and tested on macOS; Linux and Windows builds ship with every release but are untested. Reviewing needs only git. The pull-request features use the GitHub `gh` CLI.
+
+## Install
+
+Any one of:
+
+```sh
+# Homebrew (macOS and Linux)
+brew install sassman/tap/diffie
+
+# installer script
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sassman/diffie-rs/releases/latest/download/diffie-installer.sh | sh
+
+# from source
+cargo install --locked --git https://github.com/sassman/diffie-rs diffie
+```
+
+Run `diffie` inside a repository. It shows the uncommitted changes, or on a clean tree, the current branch going into main. `diffie --pr <number>` opens a GitHub pull request.
+
+## For coding agents
+
+diffie ships a skill for Claude Code and compatible agents. Install it once:
+
+```sh
+npx skills add sassman/diffie-rs
+```
+
+- When the user says "Let me review", open diffie on the work in front of them. They read it and comment.
+- When the user says "address the findings", read their comments, then fix the code or reply in the thread.
+- An agent can reply to a comment but never resolve it. Whether something is fixed is the reviewer's call.
+- A review is a TOML file under `.git/review/` in the reviewed repository. Reading a review writes nothing else to the repository.
+
+## Links
+
+- [Product page](https://diffie.app/): features, clips of the app, FAQ
+- [README](https://github.com/sassman/diffie-rs/blob/main/README.md): the review loop and command-line usage
+- [Agent skill](https://raw.githubusercontent.com/sassman/diffie-rs/main/skills/diffie-review/SKILL.md): how an agent launches a review and reads it back
+- [Releases](https://github.com/sassman/diffie-rs/releases): prebuilt binaries
+- [Changelog](https://github.com/sassman/diffie-rs/blob/main/CHANGELOG.md)
+- [Issues](https://github.com/sassman/diffie-rs/issues): bugs and feature requests

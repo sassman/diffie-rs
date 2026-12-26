@@ -42,6 +42,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: website
+          # .well-known/ carries the agent catalog; the action drops
+          # dot-folders unless told otherwise.
+          include-hidden-files: true
       # deploy-pages looks up the just-uploaded artifact by name once, with
       # no retry (actions/deploy-pages#451): the lookup can still return
       # zero artifacts a moment after upload finishes. One retry after a

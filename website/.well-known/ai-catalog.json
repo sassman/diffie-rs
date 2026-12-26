@@ -1,0 +1,19 @@
+{
+  "specVersion": "0.9",
+  "host": { "displayName": "diffie" },
+  "entries": [
+    {
+      "identifier": "urn:air:diffie.app:diffie-review",
+      "displayName": "diffie review",
+      "type": "application/agent-skills+md",
+      "url": "https://raw.githubusercontent.com/sassman/diffie-rs/main/skills/diffie-review/SKILL.md",
+      "description": "Open a diffie review of uncommitted changes, a branch or a GitHub pull request, then read the reviewer's comments back and fix the code or reply in the thread. Needs diffie on the PATH.",
+      "representativeQueries": [
+        "let me review my changes before I push",
+        "open a review of pull request 12",
+        "address the review comments"
+      ],
+      "tags": ["code-review", "git", "pull-request"]
+    }
+  ]
+}

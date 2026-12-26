@@ -291,7 +291,10 @@ website/                      the product page: static HTML and CSS, no
                               pictures are WebP, bar the PNG hero that link
                               previews fetch; fonts/ serves both typefaces
                               from the site itself; robots.txt and
-                              sitemap.xml sit beside the page
+                              sitemap.xml sit beside the page, with
+                              llms.txt (the page for language models) and
+                              .well-known/ai-catalog.json (lists the
+                              agent skill)
 ```
 
 ## The core in one page
