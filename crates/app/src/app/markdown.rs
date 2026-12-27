@@ -427,14 +427,17 @@ fn excerpts(hunks: &[Hunk], revealed: &[(usize, usize)]) -> Vec<Excerpt> {
 }
 
 impl ReviewApp {
-    /// One file annotation per previewed file. The Diff draws file
-    /// annotations under collapsed headers too, which is what lets the
-    /// preview stand in for the rows.
-    pub(super) fn markdown_annotations(&self) -> Vec<DiffAnnotation> {
+    /// One file annotation per previewed file. A collapsed file gets none:
+    /// the Diff draws file annotations under collapsed headers too, and a
+    /// collapsed file is put away, its preview with it until it reopens.
+    pub(super) fn markdown_annotations(&self, cx: &App) -> Vec<DiffAnnotation> {
+        let diff = self.diff.read(cx);
         self.review
             .markdown_shown
-            .keys()
-            .filter(|path| self.review.markdown.contains_key(*path))
+            .iter()
+            .filter(|path| {
+                self.review.markdown.contains_key(*path) && !diff.is_file_collapsed(path)
+            })
             .map(|path| annotation(path))
             .collect()
     }
@@ -444,40 +447,38 @@ impl ReviewApp {
             return;
         }
         // The preview replaces the diff rather than joining it (the owner
-        // found both at once confusing): the file's rows are collapsed
-        // while it is on, and leaving it puts the file back as it was.
-        let collapsed = match self.review.markdown_shown.remove(path) {
-            Some(was_collapsed) => was_collapsed,
-            None => {
-                let was_collapsed = self.diff.read(cx).is_file_collapsed(path);
-                self.review
-                    .markdown_shown
-                    .insert(path.to_string(), was_collapsed);
-                true
-            }
-        };
+        // found both at once confusing). The file's rows are hidden, not
+        // the file collapsed: a previewed file is open in another view,
+        // and collapsing it keeps the view for when it opens again.
+        let shown = !self.review.markdown_shown.remove(path);
+        if shown {
+            self.review.markdown_shown.insert(path.to_string());
+        }
         self.diff.update(cx, |state, cx| {
-            state.set_file_collapsed(path, collapsed, cx)
+            state.set_file_rows_hidden(path, shown, cx);
+            if shown {
+                // Asked for on a collapsed file, the preview is what to see.
+                state.set_file_collapsed(path, false, cx);
+            }
         });
         self.sync_markdown(cx);
         cx.notify();
     }
 
-    /// Keeps the previews in step with the diff: one whose file was
-    /// expanded by any other means (its header, expand all, a jump to one
-    /// of its lines) is over, since its rows are showing again; the rest
-    /// are re-cut when unchanged lines were disclosed, so the page shows
-    /// what the diff showed.
+    /// Keeps the previews in step with the diff: one whose rows the diff
+    /// brought back, for a jump to one of its lines, is over; the rest are
+    /// re-cut when unchanged lines were disclosed, so the page shows what
+    /// the diff showed.
     pub(super) fn sync_markdown(&mut self, cx: &App) {
         let diff = self.diff.read(cx);
         let review = &mut self.review;
         review
             .markdown_shown
-            .retain(|path, _| diff.is_file_collapsed(path));
+            .retain(|path| diff.is_file_rows_hidden(path));
         review
             .markdown_grown
-            .retain(|path, _| review.markdown_shown.contains_key(path));
-        for path in review.markdown_shown.keys() {
+            .retain(|path, _| review.markdown_shown.contains(path));
+        for path in &review.markdown_shown {
             let Some(source) = review.markdown.get(path) else {
                 continue;
             };

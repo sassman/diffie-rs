@@ -66,7 +66,9 @@ first code: a working core and a first UI scaffold wired to it.
   Diff's conflict projection (`with_conflicts_read_only` hides the Accept
   commands). The forecast is advisory: a backend that cannot compute it
   loads the review without one. The Cargo patch pulls the fork branch
-  from GitHub, per the repository rule.
+  `diffie-kit-1.1` from GitHub, per the repository rule: the fork's
+  features rebased onto Kit 1.1.0 (window opening became asynchronous,
+  `WindowBounds::centered` takes a display).
   **A pull-request review resolves its forecast and pushes it** (branch
   `feat/conflict-pr-push`): the Conflicts center opens on the predicted
   merge with the same three-pane resolvers, the Resolved tick stays
@@ -99,7 +101,7 @@ Be exact about this when you report further work.
 | --- | --- |
 | `cargo test -p diffie-core` passes | Verified on macOS on 2026-11-14, after the cleanup; earlier on Linux, git 2.43 |
 | `cargo clippy --workspace --all-targets` is clean with `-D warnings` | Verified on macOS on 2026-11-14 |
-| `cargo check -p diffie` compiles with no warnings | Verified on Linux, Rust 1.97, gpui-kit 0.9.1; again on macOS on 2026-11-14 |
+| `cargo check -p diffie` compiles with no warnings | Verified on Linux, Rust 1.97, gpui-kit 0.9.1; again on macOS on 2026-11-14; on macOS with gpui-kit 1.1.0 on 2026-12-26 |
 | The window opens and renders | Verified on Linux under Xvfb with a software Vulkan driver (lavapipe). Screenshots in `docs/screenshots/` |
 | Driven with simulated clicks and keys (xdotool), on a 6-commit demo repository: commit picker opens; unchecking a commit gives a combined diff with "1 skipped"; line selection; `c` opens the comment box; typing; Cmd/Ctrl+Enter saves; the comment is anchored by blame and reappears after a restart; reaction picker and chips; "Reviewed" by checkbox and by `r`, and after a restart the ticked file leaves the "New for me" diff; `s`; Whole branch; collapse all; light theme | Verified once each, by screenshot and by reading the review file |
 | Everything else interactive: swap, expand all, next and previous file or change, other-revisions toggle with real data, copy as prompt, delete, Escape, scope keys, sidebar toggle, colleagues' files | Not exercised |
@@ -158,7 +160,9 @@ Be exact about this when you report further work.
 | Kit fork additions (`on_text_hover` including the modifier-at-rest case, `on_text_click` and its claim, `has_line`, `DiffFile::excerpts`) | Kit tests with simulated pointer and modifier events, macOS, 2026-11-18. The pointing-hand cursor and the underline style compile and render in those tests; how they look was not seen |
 | Symbol navigation in the window: Cmd-hover link styling and cursor, Cmd-click landing inside the diff with the focus mark, the origin card for a name from another crate, "Copy symbol" in the context menu, the tie dialog, a definition entry (excerpt rows, header note and x, panel row), Cmd+[ back from each, chained jumps inside an entry | Compiled, clippy-clean. The window was started once against this repository and loaded with the views built; **no gesture was exercised** - synthetic mouse events do not reach the handlers (see the orphan row above) |
 | Moved-code folds surviving the earlier-comments toggle (`sync_diff_files` puts them back after `set_files`; before, the toggle dropped them whenever orphan entries existed) | Compiled; not seen on screen |
-| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader in place of the file's diff (the file is collapsed in the Kit while its preview is on, and the Kit draws file annotations under collapsed headers), marked by the yellow eye and header border, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. Seen on screen on Kit 1.1.0, macOS, 2026-12-27, dark theme only: the preview replacing the diff and `m` bringing the diff back, the yellow eye and header border, and a preview grown by lines disclosed through a search jump. **Not seen**: a preview ended by the header chevron, expand all or a jump; ticking reviewed and collapse all; the light themes after this change. The header border is the Kit's `header_accent`, which the pinned header copy shares; the marker staying while a long preview scrolls is by construction and **not seen** (synthetic wheel events do not reach the diff). One capture, taken after a search jump and then `m`, showed a long preview scrolled with no pinned header at all; not reproduced by hand. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
+| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader in place of the file's diff (the Kit's `set_file_rows_hidden` hides the rows and leaves the file expanded; a collapsed file keeps its preview mode and shows nothing), marked by the yellow eye and header border, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. Seen on screen on Kit 1.1.0, macOS, 2026-12-27, dark theme only: the preview replacing the diff and `m` bringing the diff back, the yellow eye and header border, and a preview grown by lines disclosed through a search jump. Also seen: the chevron staying expanded while previewing, and a file ticked reviewed collapsing and coming back in preview. **Not seen**: the header chevron's click, expand all and collapse all on a previewed file, a preview ended by a jump, and the light themes after this change. The header border is the Kit's `header_accent`, which the pinned header copy shares; the marker staying while a long preview scrolls is by construction and **not seen** (synthetic wheel events do not reach the diff). One capture, taken after a search jump and then `m`, showed a long preview scrolled with no pinned header at all; not reproduced by hand. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
+| Revision links in comments (issue #28): commits named in a comment or an answer drawn as links; a click brings the commit into a Custom scope's picks and lands on its lines; the status-bar notice for a commit outside the comparison | The rewrite rules are covered by unit tests (`revlink.rs`). Seen on macOS on 2026-12-26 through the Kit's in-process driver (`cargo build -p diffie --features gpui-kit/driver`, then `GPUI_KIT_DRIVER=socket:<path>`) on a demo repository: link colour and underline in Gruvbox Dark and Light, bare and backticked names, non-commits left as text; the click in Custom scope (picks grow, the view lands on the commit's lines, jump-back returns) and in New for me (no reload, lands mid-viewport); the notice for a commit outside the comparison with the view untouched; a typed comment box surviving a click; a link to a commit the branch gained after the window opened (the commit list grows, the view lands on its line). Not seen: the muted other-revision card, a click while a load is in flight, a merge commit (the backend lists no paths for one, so the link answers "nothing of it in this view"), Windows and Linux. Known gap: the Kit has no hook to linkify parsed text - an inline plugin swaps one whole node for one element - so the names are found in the Markdown source by `revlink.rs`, which errs towards plain text (indented text, an unclosed backtick) |
+| Kit 1.1 (`diffie-kit-1.1`): the diff pane's first frame | The first frame after the first load lays the diff body out with no width (rows and cards one character wide); the next frame is right. Seen through the driver, whose screenshots draw a frame each. Whether a visible window draws that next frame without input was not seen - the screen was locked, window capture failed |
 
 ## Build, run, test
 
@@ -244,6 +248,7 @@ crates/core/src/
   search.rs                   smartcase search over patch text
   moved.rs                    pairs verbatim-moved runs for the diff folds
   review.rs                   review file: comments, reactions, ticks, ReviewSet
+  revlink.rs                  commits named in comment text, as Markdown links
   pr.rs                       --pr: the argument's parsing and the pull
                               request as a forge describes it
   forge.rs                    Forge trait; what a publish sends (`plan`),
@@ -942,8 +947,10 @@ On main, in this order, each one small enough to show the owner:
   the moved-code feature renders), the change-navigation mark,
   `scroll_to_top_line` (which the jump-back restore rides on), the
   conflict resolver, `expanded_lines` (which the Markdown preview
-  follows) and `header_accent` (its preview marker). Bulk collapse, pinned file headers, span highlights and the
-  text pointer API come from upstream now; the fork's per-panel
+  follows), `header_accent` (its preview marker) and
+  `set_file_rows_hidden` (what lets the preview replace the diff). Bulk
+  collapse, pinned file headers, span highlights and the text pointer
+  API come from upstream now; the fork's per-panel
   horizontal scrolling in split view was not taken upstream and is gone.
   The move from Kit 0.9.1 to 1.1.0 compiled after two changes in
   `main.rs` and passes `just ci-check`, but **has not been seen on

@@ -997,9 +997,8 @@ struct PerReview {
     commits: Arc<Vec<Commit>>,
     files: Arc<Vec<FileSummary>>,
     markdown: HashMap<String, Arc<markdown::Source>>,
-    /// The files shown as their preview instead of their diff, each with
-    /// whether it was collapsed before, to put it back that way.
-    markdown_shown: HashMap<String, bool>,
+    /// The files shown as their preview instead of their diff.
+    markdown_shown: HashSet<String>,
     /// Open previews grown by lines disclosed in the diff, each with the
     /// disclosure it was cut for.
     markdown_grown: HashMap<String, (markdown::Revealed, markdown::Preview)>,
@@ -1118,7 +1117,7 @@ impl PerReview {
             commits: Arc::default(),
             files: Arc::default(),
             markdown: HashMap::new(),
-            markdown_shown: HashMap::new(),
+            markdown_shown: HashSet::new(),
             markdown_grown: HashMap::new(),
             branch: Vec::new(),
             touched: HashMap::new(),
@@ -1537,9 +1536,13 @@ impl ReviewApp {
                     .collect();
                 self.review.markdown = loaded.markdown;
                 self.review.markdown_grown.clear();
-                self.review
+                // A file that lost its preview must get its rows back: the
+                // Diff keeps rows hidden across a reload by path.
+                let unpreviewed: Vec<String> = self
+                    .review
                     .markdown_shown
-                    .retain(|path, _| self.review.markdown.contains_key(path));
+                    .extract_if(|path| !self.review.markdown.contains_key(path))
+                    .collect();
                 let generated: Vec<String> = loaded
                     .patch
                     .files
@@ -1629,12 +1632,13 @@ impl ReviewApp {
                             .iter()
                             .chain(&generated)
                             .chain(&removed)
-                            // A preview stands in for its file's rows.
-                            .chain(self.review.markdown_shown.keys())
                             .map(|path| SharedString::from(path.clone())),
                         true,
                         cx,
                     );
+                    for path in &unpreviewed {
+                        state.set_file_rows_hidden(path, false, cx);
+                    }
                 });
                 // A fresh operation, or a rebase stepping to its next
                 // commit, starts a fresh progress count.
@@ -2485,10 +2489,6 @@ impl ReviewApp {
         } else {
             set.mine.clear_reviewed(path);
         }
-        if reviewed {
-            // A ticked file is put away, preview and all.
-            self.review.markdown_shown.remove(path);
-        }
         self.diff
             .update(cx, |state, cx| state.set_file_collapsed(path, reviewed, cx));
         self.save_review(cx);
@@ -2826,10 +2826,6 @@ impl ReviewApp {
     fn set_all_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         // One rebuild for the whole change; a per-file loop rebuilt the
         // rows once per file and froze large reviews for minutes.
-        if collapsed {
-            // Collapsing puts the previews away with their files.
-            self.review.markdown_shown.clear();
-        }
         self.diff
             .update(cx, |state, cx| state.set_all_files_collapsed(collapsed, cx));
     }
@@ -3985,7 +3981,7 @@ impl ReviewApp {
                         orphan: file.state == FileState::NotInComparison,
                         definition: None,
                         markdown: self.markdown_preview(&file.path),
-                        markdown_shown: self.review.markdown_shown.contains_key(&file.path),
+                        markdown_shown: self.review.markdown_shown.contains(&file.path),
                         forecast: self
                             .review
                             .predicted
@@ -6218,7 +6214,7 @@ impl ReviewApp {
         let snapshot = Rc::new(self.snapshot(cx));
         let mut annotations = self.annotations(&snapshot);
         annotations.extend(self.picture_annotations(cx));
-        annotations.extend(self.markdown_annotations());
+        annotations.extend(self.markdown_annotations(cx));
         let owner = cx.entity().downgrade();
         let for_annotations = (snapshot.clone(), owner.clone());
         let for_header = (snapshot.clone(), owner.clone());

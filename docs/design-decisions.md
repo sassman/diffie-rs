@@ -312,6 +312,10 @@ Decided:
   disclosed in the diff before switching are part of the preview (the
   owner reported their absence as a bug, 2026-12-26). The control is not
   called "Read": the owner found that name counter-intuitive (2026-12-25).
+- A previewed file is still open, only in another view: its header keeps
+  the expanded chevron. Collapsing it, from the header or by ticking it
+  reviewed, puts it away and keeps the preview for when it opens again
+  (owner, 2026-12-27).
 - Preview mode is marked: the eye button turns yellow (the theme's
   warning colour) and the file header's bottom border is drawn in the
   same colour from edge to edge, and stays with the pinned header while
@@ -330,11 +334,9 @@ Decided:
   the owner's Obsidian with Gruvbox as the named inspiration (2026-12-25);
   light themes keep headings in the text colour.
 
-Assumed, for the Markdown preview: any other way of showing a previewed
-file's rows again ends its preview - expanding it from its header, expand
-all, or a jump to one of its lines. Ticking the file reviewed and collapse
-all put the preview away with the file. Leaving the preview restores the
-file as it was, so one that was collapsed before stays collapsed.
+Assumed, for the Markdown preview: a jump to one of a previewed file's
+lines (a comment, a search hit, a symbol) ends its preview, since the line
+has to be shown. Asking for the preview of a collapsed file opens the file.
 
 Assumed: generated files such as lockfiles start collapsed; the tree shows a
 status letter, open-comment count, added and removed lines, and a tick for
