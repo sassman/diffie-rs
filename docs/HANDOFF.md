@@ -783,6 +783,7 @@ actually exercised):
   whole-branch fetch, blame for a comment) surface as a `notice` there and
   clear on the next success; the full-screen `error` page is reserved for
   load failures.
+- Every shortcut in the footer also binds to the root's `Reading` context (owner decision, 2026-12-27; the single-letter keys are no longer Diff-only) (innermost only when no input, Diff or conflicts view holds focus), and the review root tracks a focus handle so a click on chrome keeps them live. Compiled only; not seen on screen.
 - Shortcuts: `]` `[` `}` `{` `s` `o` `t` `n` `p` `1` `2` `3` `zM` `zR` `c`
   `r`, Escape, Cmd/Ctrl+Enter, Cmd/Ctrl+R, Cmd/Ctrl+Q, Cmd/Ctrl+[ and ],
   Cmd/Ctrl+P, Space in the commit list.
