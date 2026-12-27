@@ -114,8 +114,10 @@ When calling git:
   things "breathe".
 - **Icon-only buttons** for theme and for collapse all and expand all, each
   with a tooltip.
-- **Single-letter shortcuts are bound to `Reading > Diff`**, never to a
-  window-wide context. They must not fire while the reviewer types a comment.
+- **Single-letter shortcuts are bound to `Reading > Diff` and to `Reading`**
+  (owner decision, 2026-12-27: they work from any chrome). `Reading` is the
+  innermost context only while no input, Diff or conflicts view holds focus,
+  and is dropped while a comment box is open. They must not fire while the reviewer types a comment.
   The comment box lives inside the Diff, so the `Diff` context alone is not
   enough (see `docs/HANDOFF.md`).
 

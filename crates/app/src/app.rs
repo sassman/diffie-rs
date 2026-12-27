@@ -146,6 +146,10 @@ use commands::*;
 /// open.
 const DIFF: Option<&str> = Some("Reading > Diff");
 const REVIEW: Option<&str> = Some("Review");
+/// The root's own context, innermost only while no input, the Diff or the
+/// conflicts center holds focus: the change keys work from any chrome
+/// without firing while text is typed.
+const READING: Option<&str> = Some("Reading");
 /// The conflicts center's own context, mirroring the Diff's: the jump
 /// keys work there too, and still never while a comment box is open.
 const CONFLICTS: Option<&str> = Some("Reading > Conflicts");
@@ -216,6 +220,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("[", PreviousChange, DIFF),
         KeyBinding::new("]", NextChange, CONFLICTS),
         KeyBinding::new("[", PreviousChange, CONFLICTS),
+        KeyBinding::new("]", NextChange, READING),
+        KeyBinding::new("[", PreviousChange, READING),
         KeyBinding::new("}", NextFile, DIFF),
         KeyBinding::new("{", PreviousFile, DIFF),
         KeyBinding::new("s", ToggleMode, DIFF),
@@ -234,6 +240,24 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(back, JumpBack, DIFF),
         KeyBinding::new(forward, JumpForward, DIFF),
         KeyBinding::new("/", OpenSearch, DIFF),
+        KeyBinding::new("}", NextFile, READING),
+        KeyBinding::new("{", PreviousFile, READING),
+        KeyBinding::new("s", ToggleMode, READING),
+        KeyBinding::new("o", ToggleOtherRevisions, READING),
+        KeyBinding::new("t", ToggleSidebar, READING),
+        KeyBinding::new("m", ToggleMarkdownPreview, READING),
+        KeyBinding::new("1", ScopeNewForMe, READING),
+        KeyBinding::new("2", ScopeWholeBranch, READING),
+        KeyBinding::new("3", ScopeCustom, READING),
+        KeyBinding::new("z shift-m", CollapseAll, READING),
+        KeyBinding::new("z shift-r", ExpandAll, READING),
+        KeyBinding::new("c", StartComment, READING),
+        KeyBinding::new("r", MarkReviewed, READING),
+        KeyBinding::new("n", NextComment, READING),
+        KeyBinding::new("p", PreviousComment, READING),
+        KeyBinding::new(back, JumpBack, READING),
+        KeyBinding::new(forward, JumpForward, READING),
+        KeyBinding::new("/", OpenSearch, READING),
         KeyBinding::new("space", PickerToggle, Some("CommitList")),
         KeyBinding::new("escape", CancelDraft, REVIEW),
         KeyBinding::new(submit, SubmitDraft, REVIEW),
@@ -1207,6 +1231,9 @@ pub struct ReviewApp {
     /// Focus for the conflicts column: the jump keys dispatch along the
     /// focus path, exactly like the Diff's single letters.
     conflicts_focus: FocusHandle,
+    /// Focus target for the review root: a click on chrome that takes no
+    /// focus of its own lands here, so the window-wide keys still resolve.
+    review_focus: FocusHandle,
     /// One continue or abort at a time; strip and palette grey behind it.
     op_running: bool,
     /// Git's own words when continue or abort failed, shown in the strip.
@@ -1385,6 +1412,7 @@ impl ReviewApp {
             conflicts_seen: false,
             conflicts_scroll: ScrollHandle::new(),
             conflicts_focus: cx.focus_handle(),
+            review_focus: cx.focus_handle(),
             op_running: false,
             op_error: None,
             symbols: symbols::Symbols::new(window, cx),
@@ -7618,6 +7646,7 @@ impl Render for ReviewApp {
             } else {
                 "Review Reading"
             })
+            .track_focus(&self.review_focus)
             .size_full()
             .min_w_0()
             .min_h_0()
