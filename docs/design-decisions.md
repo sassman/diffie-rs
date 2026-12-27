@@ -305,6 +305,38 @@ Decided:
   main content can follow it just as well).
 - The file panel runs the full height of the diff view.
 - The file panel is condensed, not spacious.
+- A changed Markdown file offers a rendered preview of its changes. The
+  preview replaces the file's diff while it is on, and only turning it
+  off brings the diff back (owner, 2026-12-27; first the preview opened
+  above the diff, which the owner found confusing). Lines the reviewer
+  disclosed in the diff before switching are part of the preview (the
+  owner reported their absence as a bug, 2026-12-26). The control is not
+  called "Read": the owner found that name counter-intuitive (2026-12-25).
+- A previewed file is still open, only in another view: its header keeps
+  the expanded chevron. Collapsing it, from the header or by ticking it
+  reviewed, puts it away and keeps the preview for when it opens again
+  (owner, 2026-12-27).
+- Preview mode is marked: the eye button turns yellow (the theme's
+  warning colour) and the file header's bottom border is drawn in the
+  same colour from edge to edge, and stays with the pinned header while
+  the preview scrolls (owner, 2026-12-27).
+- An icon-only eye button beside the file name and the `m` key toggle the
+  preview, per file, and it starts closed (owner, 2026-12-27; `p` was
+  considered and stays with "previous comment"). It shows the new side
+  only, as whole blocks (a table, list or code fence is never cut), with a
+  short neighbouring block either side and the heading above; a quiet
+  "N unchanged lines" note stands for what lies between excerpts. A long
+  table or list shows only its head and the changed rows or items. Lines
+  disclosed in the diff bring their whole blocks, untrimmed and without
+  neighbours. The preview is a reading surface and the one exception to
+  the tight sizing below: 15 px text in the interface font and a column of
+  about 70 characters. Dark themes give each heading level a colour, after
+  the owner's Obsidian with Gruvbox as the named inspiration (2026-12-25);
+  light themes keep headings in the text colour.
+
+Assumed, for the Markdown preview: a jump to one of a previewed file's
+lines (a comment, a search hit, a symbol) ends its preview, since the line
+has to be shown. Asking for the preview of a collapsed file opens the file.
 
 Assumed: generated files such as lockfiles start collapsed; the tree shows a
 status letter, open-comment count, added and removed lines, and a tick for
@@ -587,6 +619,7 @@ Assumed key map (the mockup's hint bar):
 | `s` | split or unified |
 | `za` `zM` `zR` | fold file, collapse all, expand all |
 | `t` | file tree |
+| `m` | Markdown preview of the current file |
 | Cmd/Ctrl+P | command palette |
 
 Single-letter keys must never fire while the reviewer types in a comment box.
@@ -684,9 +717,15 @@ Decided (owner, 2026-11-16):
   file made.
 - Stored so far: the manual split-or-unified choice (the narrow-window
   fallback is a fallback, never stored) and the window's windowed bounds
-  in global coordinates - position, size, and through the origin the
-  screen. Maximized and fullscreen keep the last windowed bounds instead
-  of overwriting them.
+  with the display they were on - position, size and screen. Maximized
+  and fullscreen keep the last windowed bounds instead of overwriting
+  them. The display is stored by its persistent id: the origin alone
+  does not name the screen, because macOS reports it relative to the
+  window's own display (the owner reported windows reopening mostly off
+  screen with a second monitor, 2026-12-27).
+- A window always reopens wholly on a screen: on its remembered display,
+  or on the primary one when that display is gone or was never recorded,
+  moved and shrunk to fit if need be.
 - Missing or unreadable settings are the defaults, logged, never fatal.
   Unknown keys are ignored and missing ones default, so older and newer
   builds share the file.

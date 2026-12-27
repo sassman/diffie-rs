@@ -441,6 +441,9 @@ fn main() {
                     include_bytes!("../assets/fonts/Inter-Regular.ttf")
                         .as_slice()
                         .into(),
+                    include_bytes!("../assets/fonts/Inter-Italic.ttf")
+                        .as_slice()
+                        .into(),
                     include_bytes!("../assets/fonts/Inter-Medium.ttf")
                         .as_slice()
                         .into(),
@@ -493,20 +496,51 @@ fn main() {
                     ),
                 }
             }
-            // The remembered place and size, in global coordinates, so the
-            // window also returns to the screen it was left on; first runs
-            // center a default. A remembered screen that is gone leaves
-            // the window to the OS's own clamping.
+            // The remembered place and size, on the display the window was
+            // left on; first runs center a default. A display that is gone,
+            // or was never recorded, falls back to the primary one, and
+            // the bounds are fitted to whichever it is: no OS pulls a
+            // window back that was placed off screen.
             let settings = settings::load();
-            let window_bounds = match settings.window {
-                Some(window) => WindowBounds::Windowed(Bounds::new(
-                    point(px(window.x), px(window.y)),
-                    size(px(window.width), px(window.height)),
-                )),
-                None => WindowBounds::centered(None, size(px(1440.), px(900.)), cx),
+            let (display_id, window_bounds) = match &settings.window {
+                Some(saved) => {
+                    let display = saved
+                        .display
+                        .as_ref()
+                        .and_then(|uuid| {
+                            cx.displays().into_iter().find(|display| {
+                                display.uuid().is_ok_and(|id| id.to_string() == *uuid)
+                            })
+                        })
+                        .or_else(|| cx.primary_display());
+                    let fitted = match &display {
+                        Some(display) => {
+                            let bounds = display.bounds();
+                            saved.fitted(settings::Screen {
+                                x: f32::from(bounds.origin.x),
+                                y: f32::from(bounds.origin.y),
+                                width: f32::from(bounds.size.width),
+                                height: f32::from(bounds.size.height),
+                            })
+                        }
+                        None => saved.clone(),
+                    };
+                    (
+                        display.map(|display| display.id()),
+                        WindowBounds::Windowed(Bounds::new(
+                            point(px(fitted.x), px(fitted.y)),
+                            size(px(fitted.width), px(fitted.height)),
+                        )),
+                    )
+                }
+                None => (
+                    None,
+                    WindowBounds::centered(None, size(px(1440.), px(900.)), cx),
+                ),
             };
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
+                display_id,
                 window_min_size: Some(size(px(900.), px(560.))),
                 app_id: Some("diff-review".into()),
                 icon,

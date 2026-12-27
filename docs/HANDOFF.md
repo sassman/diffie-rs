@@ -150,7 +150,7 @@ Be exact about this when you report further work.
 | Back, forward and reload icon buttons leading the scope bar | Compiled, clippy-clean; not seen on screen - the window was not run |
 | Pull-request menu (title-bar icon in a `--pr` review): open in the browser, publish comments, approve with and without comments; the link icon on published cards; the status-bar line after a publish | Core covered by tests: what a publish sends and records (`forge.rs`, against a fake forge) and the exact gh calls, the file-level fallback and the pending-review cleanup (`github.rs`, against a stand-in gh script, Unix only). The GraphQL input and enum names were checked read-only against GitHub's live schema by introspection. The status query (`gh pr view --json state,reviewDecision,statusCheckRollup` with the app's jq) was run read-only against a real merged PR and its lines match what `fold_checks` parses. **Nothing was ever posted to a real pull request**, and the window was not run: the menu, the state icon and its red tint, the busy state, the link icon and whether a pending-review comment's URL still opens after the submit are all unseen |
 | Count badges showing open threads only (file tree, file header and its tooltip breakdown, commit picker) once a thread is resolved | Compiled, clippy-clean; not seen on screen - the window was not run |
-| User settings (`settings.rs`): split/unified and window bounds persisted to `~/.config/diffie/settings.toml`, restored at startup | Round trip, defaults on missing or broken files and future-key tolerance are unit-tested; the live flow (bounds observer, coalesced writes, startup placement) compiled, clippy-clean, not seen on screen - the window was not run |
+| User settings (`settings.rs`): split/unified and window bounds persisted to `~/.config/diffie/settings.toml`, restored at startup | Round trip, defaults on missing or broken files and future-key tolerance are unit-tested; the fit of remembered bounds to a screen is unit-tested too. Startup placement verified on macOS on 2026-12-27 with a laptop display and an external monitor above it, by reading the window's frame after launch: a position saved on the external monitor reopens there, one hanging off its display is pulled back whole, an unknown display and a file without one fall back to the primary display, and the display is written back on save. Windows and Linux not seen |
 | Comment cards capped at the viewport in unwrapped unified view (Kit fork commit `b97451f2`: the annotation wrapper takes the viewport's width and cancels the strip's offset, as the pinned file header does) | Verified on macOS on 2026-11-16 by screenshot: a demo repository with a 2378-character changed line and a hand-written review comment; the card ends at the viewport's edge with its actions row visible. The offset-cancel while scrolled sideways was not exercised (synthetic wheel events did not reach the scroll mask); split view unaffected (owner looked at it) |
 | Orphan comments as snippet files: entry with note and comment badge in diff and panel, addition rows at stored lines, dashed card tagged "not in this comparison" with plain "lines n-m" header, scope bar "1 open comment" with the orphan outside "0 of 0 files reviewed", `o` hiding entry and card in both diff and panel while "1 not in this comparison" appears, `n` turning the toggle back on and landing on the card with the focus marker, scope untouched | Verified on macOS on 2026-11-17 by screenshot against a demo repository with a hand-written stale comment on a path the repository never had (uncommitted comparison, empty diff) |
 | The same orphan flow's mouse paths: the count click (same `jump_comment` as `n`), the card's Archive click and the reload that removes the emptied snippet file, resolve folding an orphan card | Compiled, clippy-clean; not seen on screen - synthetic clicks never reached the handlers (CGEvent `postToPid` mouse events are ignored where its key events work), and real HID clicks were abandoned to keep hands off the owner's live session |
@@ -160,6 +160,7 @@ Be exact about this when you report further work.
 | Kit fork additions (`on_text_hover` including the modifier-at-rest case, `on_text_click` and its claim, `has_line`, `DiffFile::excerpts`) | Kit tests with simulated pointer and modifier events, macOS, 2026-11-18. The pointing-hand cursor and the underline style compile and render in those tests; how they look was not seen |
 | Symbol navigation in the window: Cmd-hover link styling and cursor, Cmd-click landing inside the diff with the focus mark, the origin card for a name from another crate, "Copy symbol" in the context menu, the tie dialog, a definition entry (excerpt rows, header note and x, panel row), Cmd+[ back from each, chained jumps inside an entry | Compiled, clippy-clean. The window was started once against this repository and loaded with the views built; **no gesture was exercised** - synthetic mouse events do not reach the handlers (see the orphan row above) |
 | Moved-code folds surviving the earlier-comments toggle (`sync_diff_files` puts them back after `set_files`; before, the toggle dropped them whenever orphan entries existed) | Compiled; not seen on screen |
+| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader in place of the file's diff (the Kit's `set_file_rows_hidden` hides the rows and leaves the file expanded; a collapsed file keeps its preview mode and shows nothing), marked by the yellow eye and header border, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. Seen on screen on Kit 1.1.0, macOS, 2026-12-27, dark theme only: the preview replacing the diff and `m` bringing the diff back, the yellow eye and header border, and a preview grown by lines disclosed through a search jump. Also seen: the chevron staying expanded while previewing, and a file ticked reviewed collapsing and coming back in preview. **Not seen**: the header chevron's click, expand all and collapse all on a previewed file, a preview ended by a jump, and the light themes after this change. The header border is the Kit's `header_accent`, which the pinned header copy shares; the marker staying while a long preview scrolls is by construction and **not seen** (synthetic wheel events do not reach the diff). One capture, taken after a search jump and then `m`, showed a long preview scrolled with no pinned header at all; not reproduced by hand. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
 | Revision links in comments (issue #28): commits named in a comment or an answer drawn as links; a click brings the commit into a Custom scope's picks and lands on its lines; the status-bar notice for a commit outside the comparison | The rewrite rules are covered by unit tests (`revlink.rs`). Seen on macOS on 2026-12-26 through the Kit's in-process driver (`cargo build -p diffie --features gpui-kit/driver`, then `GPUI_KIT_DRIVER=socket:<path>`) on a demo repository: link colour and underline in Gruvbox Dark and Light, bare and backticked names, non-commits left as text; the click in Custom scope (picks grow, the view lands on the commit's lines, jump-back returns) and in New for me (no reload, lands mid-viewport); the notice for a commit outside the comparison with the view untouched; a typed comment box surviving a click; a link to a commit the branch gained after the window opened (the commit list grows, the view lands on its line). Not seen: the muted other-revision card, a click while a load is in flight, a merge commit (the backend lists no paths for one, so the link answers "nothing of it in this view"), Windows and Linux. Known gap: the Kit has no hook to linkify parsed text - an inline plugin swaps one whole node for one element - so the names are found in the Markdown source by `revlink.rs`, which errs towards plain text (indented text, an unclosed backtick) |
 | Kit 1.1 (`diffie-kit-1.1`): the diff pane's first frame | The first frame after the first load lays the diff body out with no width (rows and cards one character wide); the next frame is right. Seen through the driver, whose screenshots draw a frame each. Whether a visible window draws that next frame without input was not seen - the screen was locked, window capture failed |
 
@@ -679,6 +680,14 @@ actually exercised):
   a worktree deletion), the current-file bar above,
   generated, unchanged-reviewed and removed files as collapsed headers, `Simple` hunk bands,
   auto-unified when the window is too narrow with the manual choice kept.
+  A changed Markdown file has an eye button beside its name (and `m`) that
+  shows a rendered preview of the changed blocks in place of the diff
+  until it is turned off. Known gaps: emphasis inside a heading or inside
+  strong text slants but drops to the regular weight (only the regular
+  italic cut of Inter is embedded), and relative links and images do not
+  resolve. Unchanged lines disclosed in the diff join the preview
+  (`sync_markdown`, fed by the Kit's `DiffState::expanded_lines`); the
+  preview has no disclosure control of its own.
 - Comments: cards in the mockup's style with hash and line label, reaction
   chips and the smile-plus picker, and icon-only actions with tooltips -
   Edit (pencil), per-comment Copy as prompt (clipboard), Archive (box; own
@@ -932,15 +941,20 @@ On main, in this order, each one small enough to show the owner:
 
 - **The Kit currently comes from the owner's fork.** `[patch.crates-io]`
   in the workspace manifest points every Kit crate at `sassman/gpui-kit`;
-  `Cargo.toml` names the current branch, each branch stacking on the last:
-  `bulk-file-collapse` (`set_files_collapsed`, one rebuild for any number
-  of files), `split-panel-scroll` (per-panel horizontal scrolling),
-  `pinned-file-headers`, `folded-ranges` (`DiffFold` +
-  `DiffState::set_folds`, the labeled click-to-reveal rows the moved-code
-  feature renders), `scroll_to_top_line` (the exact counterpart of
-  `top_line`, which the jump-back restore rides on), and
-  `diff-text-pointer` (the text pointer API symbol navigation rides on,
-  stacked on `sticky-file-headers`). Drop the patch when
+  `Cargo.toml` names the current branch: upstream main at the pinned
+  Kit version, plus what upstream has not taken - `folded-ranges`
+  (`DiffFold` + `DiffState::set_folds`, the labeled click-to-reveal rows
+  the moved-code feature renders), the change-navigation mark,
+  `scroll_to_top_line` (which the jump-back restore rides on), the
+  conflict resolver, `expanded_lines` (which the Markdown preview
+  follows), `header_accent` (its preview marker) and
+  `set_file_rows_hidden` (what lets the preview replace the diff). Bulk
+  collapse, pinned file headers, span highlights and the text pointer
+  API come from upstream now; the fork's per-panel
+  horizontal scrolling in split view was not taken upstream and is gone.
+  The move from Kit 0.9.1 to 1.1.0 compiled after two changes in
+  `main.rs` and passes `just ci-check`, but **has not been seen on
+  screen** beyond the first frame. Drop the patch when
   upstream ships them.
 - **Moved-code folds.** `diffie_core::moved::moved_blocks(&patch.text)`
   pairs whole verbatim-moved runs - a complete removal run whose full
