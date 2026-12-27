@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "diffie"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "diffie-core",
  "diffie-symbols",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "diffie-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rstest",
  "serde",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "diffie-symbols"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "diffie-core",
  "tempfile",
