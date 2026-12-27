@@ -258,26 +258,50 @@ mod tests {
         link_revisions(text, |_| true)
     }
 
-    #[test]
-    fn a_bare_revision_becomes_a_link() {
-        assert_eq!(
-            linked("Fixed in 1a2b3c4, see there."),
-            "Fixed in [1a2b3c4](diffie-rev:1a2b3c4), see there."
-        );
-    }
-
-    #[test]
-    fn a_backticked_revision_keeps_its_code_span_inside_the_link() {
-        assert_eq!(
-            linked("Done (`1a2b3c4d`)."),
-            "Done ([`1a2b3c4d`](diffie-rev:1a2b3c4d))."
-        );
-    }
-
-    #[test]
-    fn a_full_length_revision_links_too() {
-        let full = "0123456789abcdef0123456789abcdef01234567";
-        assert_eq!(linked(full), format!("[{full}](diffie-rev:{full})"));
+    #[rstest]
+    #[case::bare(
+        "Fixed in 1a2b3c4, see there.",
+        "Fixed in [1a2b3c4](diffie-rev:1a2b3c4), see there."
+    )]
+    #[case::backticked_keeps_its_code_span_inside_the_link(
+        "Done (`1a2b3c4d`).",
+        "Done ([`1a2b3c4d`](diffie-rev:1a2b3c4d))."
+    )]
+    #[case::full_length(
+        "0123456789abcdef0123456789abcdef01234567",
+        "[0123456789abcdef0123456789abcdef01234567](diffie-rev:0123456789abcdef0123456789abcdef01234567)"
+    )]
+    #[case::after_a_closed_fence(
+        "```\n1a2b3c4\n```\n1a2b3c4\n",
+        "```\n1a2b3c4\n```\n[1a2b3c4](diffie-rev:1a2b3c4)\n"
+    )]
+    #[case::beside_a_code_span_that_crosses_lines(
+        "see `git show\n1a2b3c4` for 5d6e7f8\n\n1a2b3c4",
+        "see `git show\n1a2b3c4` for [5d6e7f8](diffie-rev:5d6e7f8)\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
+    )]
+    #[case::after_the_paragraph_of_an_open_code_span(
+        "a ` stray\n1a2b3c4\n\n1a2b3c4",
+        "a ` stray\n1a2b3c4\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
+    )]
+    #[case::in_a_quoted_line("> > fixed in 1a2b3c4", "> > fixed in [1a2b3c4](diffie-rev:1a2b3c4)")]
+    #[case::in_a_code_span_of_three_backticks(
+        "```1a2b3c4``` and 5d6e7f8\n1a2b3c4",
+        "[```1a2b3c4```](diffie-rev:1a2b3c4) and [5d6e7f8](diffie-rev:5d6e7f8)\n[1a2b3c4](diffie-rev:1a2b3c4)"
+    )]
+    #[case::after_a_task_box(
+        "- [x] fixed in 1a2b3c4, see [docs](https://example.com)",
+        "- [x] fixed in [1a2b3c4](diffie-rev:1a2b3c4), see [docs](https://example.com)"
+    )]
+    #[case::after_an_index_bracket(
+        "a[0] changed in 1a2b3c4 ([PR](url))",
+        "a[0] changed in [1a2b3c4](diffie-rev:1a2b3c4) ([PR](url))"
+    )]
+    #[case::amid_any_script(
+        "Erledigt – größer: 1a2b3c4 ✔",
+        "Erledigt – größer: [1a2b3c4](diffie-rev:1a2b3c4) ✔"
+    )]
+    fn a_revision_in_prose_becomes_a_link(#[case] text: &str, #[case] rewritten: &str) {
+        assert_eq!(linked(text), rewritten);
     }
 
     #[test]
@@ -288,115 +312,44 @@ mod tests {
         );
     }
 
-    #[test]
-    fn text_that_is_not_shaped_like_a_revision_stays() {
-        for text in [
-            "abc123",                                    // too short
-            "0123456789abcdef0123456789abcdef012345678", // too long
-            "1A2B3C4",                                   // git prints lowercase
-            "1a2b3cg",
-            "x1a2b3c4",
-            "1a2b3c4_x",
-            "`git show 1a2b3c4`",
-            "`unclosed 1a2b3c4x",
-            "`unclosed 1a2b3c4",
-        ] {
-            assert!(revision_candidates(text).is_empty(), "{text}");
-            assert_eq!(linked(text), text);
-        }
+    #[rstest]
+    #[case::too_short("abc123")]
+    #[case::too_long("0123456789abcdef0123456789abcdef012345678")]
+    // git prints lowercase.
+    #[case::uppercase("1A2B3C4")]
+    #[case::not_hex("1a2b3cg")]
+    #[case::glued_to_a_word_before("x1a2b3c4")]
+    #[case::glued_to_a_word_after("1a2b3c4_x")]
+    #[case::inside_a_longer_code_span("`git show 1a2b3c4`")]
+    #[case::open_code_span_glued("`unclosed 1a2b3c4x")]
+    #[case::open_code_span("`unclosed 1a2b3c4")]
+    fn text_that_is_not_shaped_like_a_revision_stays(#[case] text: &str) {
+        assert!(revision_candidates(text).is_empty());
+        assert_eq!(linked(text), text);
     }
 
-    #[test]
-    fn revisions_inside_other_things_stay() {
-        for text in [
-            "https://example.com/commit/1a2b3c4",
-            "<https://example.com/1a2b3c4>",
-            "[1a2b3c4](https://example.com)",
-            "[the fix](https://example.com/1a2b3c4d)",
-            "550e8400-e29b-41d4-a716-446655440000",
-            "notes.1a2b3c4",
-            "#1a2b3c4",
-            "```\n1a2b3c4\n```",
-            "~~~text\n1a2b3c4\n~~~",
-        ] {
-            assert_eq!(linked(text), text, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_closed_fence_gives_the_prose_back() {
-        assert_eq!(
-            linked("```\n1a2b3c4\n```\n1a2b3c4\n"),
-            "```\n1a2b3c4\n```\n[1a2b3c4](diffie-rev:1a2b3c4)\n"
-        );
-    }
-
-    #[test]
-    fn code_blocks_of_every_kind_stay() {
-        for text in [
-            "    1a2b3c4 fix: thing",
-            "\t1a2b3c4 fix: thing",
-            "> ```\n> 1a2b3c4\n> ```",
-            "  ```\n1a2b3c4\n  ```",
-            // An inner, shorter fence does not close the outer one.
-            "````\n```\n1a2b3c4\n```\n1a2b3c4\n````",
-            // Nor does the other marker, or one with text after it.
-            "```\n~~~\n1a2b3c4\n``` not the end\n1a2b3c4\n```",
-        ] {
-            assert_eq!(linked(text), text, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_code_span_may_cross_lines() {
-        assert_eq!(
-            linked("see `git show\n1a2b3c4` for 5d6e7f8\n\n1a2b3c4"),
-            "see `git show\n1a2b3c4` for [5d6e7f8](diffie-rev:5d6e7f8)\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
-        );
-        // Left open, it ends with its paragraph.
-        assert_eq!(
-            linked("a ` stray\n1a2b3c4\n\n1a2b3c4"),
-            "a ` stray\n1a2b3c4\n\n[1a2b3c4](diffie-rev:1a2b3c4)"
-        );
-        // A longer run inside does not close a shorter one.
-        assert_eq!(linked("` ``1a2b3c4 `"), "` ``1a2b3c4 `");
-    }
-
-    #[test]
-    fn a_quoted_line_links_like_any_prose() {
-        assert_eq!(
-            linked("> > fixed in 1a2b3c4"),
-            "> > fixed in [1a2b3c4](diffie-rev:1a2b3c4)"
-        );
-    }
-
-    #[test]
-    fn a_code_span_of_three_backticks_is_no_fence() {
-        assert_eq!(
-            linked("```1a2b3c4``` and 5d6e7f8\n1a2b3c4"),
-            "[```1a2b3c4```](diffie-rev:1a2b3c4) and [5d6e7f8](diffie-rev:5d6e7f8)\n[1a2b3c4](diffie-rev:1a2b3c4)"
-        );
-    }
-
-    #[test]
-    fn a_bracket_that_opens_no_link_hides_nothing() {
-        assert_eq!(
-            linked("- [x] fixed in 1a2b3c4, see [docs](https://example.com)"),
-            "- [x] fixed in [1a2b3c4](diffie-rev:1a2b3c4), see [docs](https://example.com)"
-        );
-        assert_eq!(
-            linked("a[0] changed in 1a2b3c4 ([PR](url))"),
-            "a[0] changed in [1a2b3c4](diffie-rev:1a2b3c4) ([PR](url))"
-        );
-        assert_eq!(linked("[1a2b3c4][fix]"), "[1a2b3c4][fix]");
-    }
-
-    #[test]
-    fn text_around_a_revision_may_be_any_script() {
-        assert_eq!(
-            linked("Erledigt – größer: 1a2b3c4 ✔"),
-            "Erledigt – größer: [1a2b3c4](diffie-rev:1a2b3c4) ✔"
-        );
+    #[rstest]
+    #[case::url("https://example.com/commit/1a2b3c4")]
+    #[case::autolink("<https://example.com/1a2b3c4>")]
+    #[case::link_text("[1a2b3c4](https://example.com)")]
+    #[case::link_target("[the fix](https://example.com/1a2b3c4d)")]
+    #[case::reference_link("[1a2b3c4][fix]")]
+    #[case::uuid("550e8400-e29b-41d4-a716-446655440000")]
+    #[case::file_extension("notes.1a2b3c4")]
+    #[case::colour("#1a2b3c4")]
+    #[case::backtick_fence("```\n1a2b3c4\n```")]
+    #[case::tilde_fence("~~~text\n1a2b3c4\n~~~")]
+    #[case::indented_by_spaces("    1a2b3c4 fix: thing")]
+    #[case::indented_by_a_tab("\t1a2b3c4 fix: thing")]
+    #[case::quoted_fence("> ```\n> 1a2b3c4\n> ```")]
+    #[case::indented_fence("  ```\n1a2b3c4\n  ```")]
+    #[case::shorter_inner_fence_closes_nothing("````\n```\n1a2b3c4\n```\n1a2b3c4\n````")]
+    #[case::other_marker_or_trailing_text_closes_nothing(
+        "```\n~~~\n1a2b3c4\n``` not the end\n1a2b3c4\n```"
+    )]
+    #[case::longer_backtick_run_closes_no_span("` ``1a2b3c4 `")]
+    fn a_revision_inside_something_else_stays(#[case] text: &str) {
+        assert_eq!(linked(text), text);
     }
 
     #[test]
