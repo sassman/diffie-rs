@@ -20,7 +20,7 @@ Windows and Linux.
    snapshot. Never add `gpui` or a GPUI snapshot crate directly, and never
    loosen the pin: a Kit release can move to a GPUI snapshot with API changes.
    One sanctioned exception: `[patch.crates-io]` points the Kit crates at the
-   owner's fork (`sassman/gpui-kit` - v0.9.1 plus the fork's stacked diff
+   owner's fork (`sassman/gpui-kit` - v1.1.0 plus the fork's stacked diff
    features; `Cargo.toml` names the current branch) until the upstream PRs
    land; the patch dies with the next Kit release that carries them.
    When a change needs the Kit itself, the fork is checked out one

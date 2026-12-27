@@ -17,6 +17,7 @@ pub mod moved;
 mod patch;
 pub mod pr;
 pub mod review;
+pub mod revlink;
 pub mod search;
 pub mod time;
 

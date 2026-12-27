@@ -461,10 +461,32 @@ Decided:
   review TOML. A popover from the count was considered and dropped: cards
   outside the Diff would re-open the comment-box key-context problem).
   Spec: `docs/superpowers/specs/2026-11-17-orphan-comments-design.md`.
+- A commit named in a comment or an answer is a link to that commit
+  (issue #28). An agent's answer usually names the commit that addressed
+  the comment; the link takes the reviewer to it. Only names git confirms
+  as commits become links - a word that merely looks like a hash stays
+  text - bare or in backticks, never inside a fenced block, a URL or an
+  existing link. The link is drawn in the theme's link colour and
+  underlined at all times, not only under the pointer (owner, 2026-12-26).
+  A plain click follows it, as does Cmd/Ctrl-click (owner, 2026-12-27).
+  The rewrite is display only: the review file, the edit box and the
+  prompt copies keep the text as written.
 
 Assumed:
 
 - The comment box names the commit it will attach to before saving.
+- Following a revision link costs a reload only when the view lacks the
+  commit. In the Custom scope a commit outside the picks joins them; New
+  for me and Whole branch already cover every commit and keep their
+  scope - "one scope rules the view". A name the last load did not know
+  is looked up in the branch's current commits first, so a commit gained
+  since is found, and one outside the comparison leaves the view - and a
+  comment being typed - alone and says so in the status bar. The view
+  lands on the first line the commit wrote that is still shown, else on
+  the shown change nearest to it.
+- A link in comment text opens only `http` and `https` targets. The text
+  comes from colleagues' files and from agents, and any other scheme
+  would have the system launch something.
 - In split view a comment sits under the side it belongs to.
 - Other-revision comments are visually quieter (dashed, dimmed). Changed-since
   cards are dashed too, in the warning tint, and keep their reaction and

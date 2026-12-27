@@ -1,5 +1,5 @@
 //! `--pr`: the pull request a review is connected to, as a
-//! [`Forge`](crate::forge::Forge) describes it, the parsing of the
+//! [`Forge`] describes it, the parsing of the
 //! command-line value that names it, and [`open`], which turns the named
 //! pull request into the comparison a review runs on - for the command
 //! line and for the in-app picker alike.
