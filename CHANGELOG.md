@@ -4,6 +4,172 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/sassman/diffie-rs/compare/v0.5.0...v0.6.0) - 2026-12-27
+
+
+### Features
+
+- Add a rendered Markdown preview so changed prose reads like a page ([#31](https://github.com/sassman/diffie-rs/pull/31)) by @sassman in [#31](https://github.com/sassman/diffie-rs/pull/31)
+
+  ## Why
+
+  Reviewing a changed Markdown file as raw diff rows means reading markup
+  instead of prose. This adds a rendered preview that stands in for such a
+  file's diff until it is turned off. Closes #30
+
+  ## What changed
+
+  - An icon-only eye button beside the file name shows the preview; `m`
+  and the command palette ("Preview rendered Markdown") toggle it for the
+  current file.
+  - The preview replaces the file's diff, and the same control brings the
+  diff back. While it is on, the eye is yellow and the file header's
+  bottom border is yellow from edge to edge, on the pinned header too.
+  - A previewed file stays open: its header keeps the expanded chevron.
+  Collapsing it, from the header or by ticking it reviewed, keeps the
+  preview for when it opens again.
+  - The preview shows the new side as whole blocks: a code fence, table or
+  list is never rendered from its middle. Each change brings a short
+  neighbouring block and the heading above it, and a quiet "N unchanged
+  lines" note stands for what lies between excerpts. A long table or list
+  shows only its head and the changed rows or items.
+  - Unchanged lines disclosed in the diff before switching are part of the
+  preview.
+  - A reader style: 15 px text on a column of about 70 characters, a
+  colour per heading level on dark themes, set-in code blocks with syntax
+  colours, tinted inline code and list markers.
+  - The themes named the link colour `link.foreground`, a key the Kit does
+  not read, so links fell back to the text colour. Fixed for all three
+  themes; this also colours symbol links and links in comments.
+
+  ## Also in this PR
+
+  - **Kit fork.** `main` already moved to Kit 1.1.0 on the fork branch
+  `diffie-kit-1.1`. This PR adds three things there for the preview:
+  `DiffState::expanded_lines`, `Diff::header_accent` and
+  `DiffState::set_file_rows_hidden`.
+  - **Window placement.** macOS reports a window's origin relative to its
+  own display, and only the origin was remembered, so a window left on a
+  second monitor reopened mostly off screen. The display is now stored
+  with the bounds, and restored bounds are fitted to it, or to the primary
+  display when it is gone.
+  - Inter Italic is embedded, so emphasis slants. The font is registered
+  app-wide.
+  - The product page gets a feature card and a showcase clip for the
+  preview; the README feature list names it. The page script threw on the
+  image row and skipped every clip after it; fixed here.
+
+  ## Verification
+
+  - `just ci-check` passes (fmt, clippy with `-D warnings`, cargo deny,
+  cargo shear, cargo doc, tests).
+  - Seen on screen on macOS on Kit 1.1.0, dark theme: the preview
+  replacing the diff and `m` bringing it back, the yellow eye and header
+  border, the chevron staying expanded, a file ticked reviewed collapsing
+  and coming back in preview, and a preview grown by lines disclosed
+  through a search jump.
+  - Seen on Kit 0.9.1 before the bump, in Gruvbox Dark, Light and
+  Midnight: the reader style, italics in a paragraph, heading, quote,
+  list, link and table cell, and the command palette entry.
+  - Window placement was checked with a laptop display and an external
+  monitor by reading the window's frame after launch: a position saved on
+  the external monitor reopens there, one hanging off its display is
+  pulled back whole, an unknown display and a file without one fall back
+  to the primary display.
+  - Excerpt rules, the disclosed-lines cut and the fit of remembered
+  bounds are unit-tested.
+  - The product page was rendered headless at 1400, 800 and 400 px.
+
+  Not exercised:
+
+  - The marker staying while a long preview scrolls, the header chevron's
+  click, expand all and collapse all on a previewed file, and a preview
+  ended by a jump to one of its lines.
+  - On Kit 1.1.0: split view, comments, conflicts, symbol navigation and
+  the light themes.
+  - The eye button's click, Windows, Linux (font matching of the italic
+  cut and window placement included), emphasis in a comment body.
+
+  ## Known gaps
+
+  - Emphasis inside a heading or inside strong text slants but drops to
+  the regular weight: only the regular italic cut of Inter is embedded.
+  - Relative links and images do not resolve.
+
+  ---------
+
+- Add links on commits named in comments to jump to their changes ([#37](https://github.com/sassman/diffie-rs/pull/37)) by @sassman in [#37](https://github.com/sassman/diffie-rs/pull/37)
+
+  ## Summary
+  - A commit named in a comment or an answer is now a link to that commit,
+  bare or in backticks. It is drawn in the theme's link colour and
+  underlined at all times, not only under the pointer.
+  - Only names git confirms as commits become links. A word that merely
+  looks like a hash stays text, and so does a name inside a code block, a
+  URL or an existing link.
+  - A click (plain or Cmd/Ctrl) lands on the first line that commit wrote.
+  In the Custom scope the commit joins the picks first; New for me and
+  Whole branch keep their scope and need no reload.
+  - A commit the branch gained after the window opened is found: the
+  commit range is read again behind the scenes.
+  - A commit outside the comparison leaves the view, and a comment being
+  typed, alone and says so in the status bar.
+  - The rewrite is display only: review files, the edit box and the prompt
+  copies keep the text as written.
+
+  ## Why
+  An agent answering a comment usually names the commit that addressed it.
+  Getting from that name to the change meant finding the commit in the
+  picker by hand. Closes #28.
+
+  ## Also in this PR
+  - **GPUI Kit 1.1.0.** The build moves to the fork's rebase on the 1.1.0
+  release (`diffie-kit-1.1`); two call sites in `main.rs` follow the new
+  window-opening API.
+  - **Theme keys.** Both dark themes misspelled their link keys, so links,
+  symbol links included, were drawn in body colour. The same themes
+  misspelled the keys for the progress bar, sliders, the drag border and
+  description-list labels. All are fixed, so those colours change. The
+  Light theme gains a link colour.
+  - **Links in comments open the web only.** A link in comment text opens
+  `http` and `https` addresses; any other scheme does nothing. Before,
+  every scheme went to the system opener.
+  - **Hardening against hostile comment text.** All hash-shaped words of a
+  review are checked against the repository in one git call rather than a
+  process each, and a hand-written link in the private scheme is refused
+  unless it carries a hash-shaped name.
+  - **Dependency advisory.** `zbus` 6 moves to 6.9.0, which fixes
+  RUSTSEC-2026-0724. The advisory is ignored for `zbus` 5, which has no
+  fixed release and comes in through GPUI's Linux platform.
+  - `rstest` joins `diffie-core` as a dev-dependency; the link rewrite
+  tests are tables of named cases.
+
+  ## Verified
+  - Unit tests for the rewrite rules and tests against a throwaway
+  repository for the commit lookup.
+  - `just ci-check` passes.
+  - Seen on screen on macOS through the Kit's in-process driver, on a demo
+  repository, before the hardening and test commits: link colour and
+  underline in Gruvbox Dark and Light; bare and backticked names;
+  non-commits left as text; the click in Custom scope and in New for me;
+  jump-back; the notice for a commit outside the comparison; a typed
+  comment surviving a click; a commit gained after launch.
+
+  ## Not verified
+  - The window after the hardening commits (covered by tests only).
+  - The Midnight theme, a click while a load is in flight, a Whole branch
+  click, Windows and Linux.
+
+  ## Known issues
+  - On Kit 1.1 the first frame after the first load can lay the diff body
+  out with no width; the next frame is correct. Seen through the driver
+  only, not in a visible window (noted in `docs/HANDOFF.md`).
+  - A link to a merge commit answers "nothing of it in this view", because
+  the backend lists no paths for a merge.
+
+  ---------
+
+
 ## [0.5.0] - 2026-12-25
 
 
