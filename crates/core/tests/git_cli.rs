@@ -190,6 +190,43 @@ fn reports_unknown_revisions_and_non_repositories() {
 }
 
 #[test]
+fn tells_which_names_are_commits_in_one_lookup() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let backend = fixture.backend();
+    let full = fixture.commits[0].as_str();
+    let short = &fixture.commits[1].as_str()[..7];
+    let tree = git(root, &["rev-parse", "HEAD^{tree}"]);
+    // A name with a line break must not smuggle a second request in.
+    let split = format!("0000000\n{full}");
+    let names = [full, "0000000", short, &tree, &split, "--all", ""];
+
+    let found = backend.commits_among(&names).unwrap();
+
+    let mut found: Vec<&str> = found.iter().map(String::as_str).collect();
+    found.sort_unstable();
+    let mut expected = [full, short];
+    expected.sort_unstable();
+    assert_eq!(found, expected);
+    assert!(backend.commits_among(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn a_text_full_of_names_is_still_one_lookup() {
+    let fixture = Fixture::new();
+    let backend = fixture.backend();
+    let full = fixture.commits[2].as_str();
+    let noise: Vec<String> = (0..5000).map(|n| format!("{n:07x}0000")).collect();
+    let mut names: Vec<&str> = noise.iter().map(String::as_str).collect();
+    names.push(full);
+
+    let found = backend.commits_among(&names).unwrap();
+
+    assert!(found.contains(full));
+    assert!(found.len() <= 2, "noise matched: {found:?}");
+}
+
+#[test]
 fn finds_revisions_locally_and_on_remotes() {
     let fixture = Fixture::new();
     let root = fixture.directory.path();

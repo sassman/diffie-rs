@@ -8237,24 +8237,21 @@ fn named_revisions(
     reviews: &ReviewSet,
     commits: &[Commit],
 ) -> HashSet<String> {
-    let mut checked: HashMap<&str, bool> = HashMap::new();
     let threads = reviews.threads();
     let texts = threads.iter().flat_map(|thread| {
         std::iter::once(thread.comment.body.as_str())
             .chain(thread.replies.iter().map(|(_, reply)| reply.body.as_str()))
     });
-    for name in texts.flat_map(revision_candidates) {
-        checked.entry(name).or_insert_with(|| {
-            unique_commit(commits, name).is_some()
-                // An ambiguous or unreadable name is no link.
-                || backend.revision_exists(name).unwrap_or(false)
-        });
-    }
-    checked
-        .into_iter()
-        .filter(|(_, is_commit)| *is_commit)
-        .map(|(name, _)| name.to_string())
-        .collect()
+    let (mut named, others): (HashSet<&str>, HashSet<&str>) = texts
+        .flat_map(revision_candidates)
+        .partition(|name| unique_commit(commits, name).is_some());
+    // Comment text is untrusted and may name any number of revisions:
+    // the rest is one lookup, never a process each.
+    let others: Vec<&str> = others.into_iter().collect();
+    // An unreadable repository links nothing more.
+    let elsewhere = backend.commits_among(&others).unwrap_or_default();
+    named.extend(others.into_iter().filter(|name| elsewhere.contains(*name)));
+    named.into_iter().map(str::to_string).collect()
 }
 
 /// Where a followed revision link lands: the first line `commit` wrote

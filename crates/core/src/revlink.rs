@@ -15,9 +15,11 @@ const SCHEME: &str = "diffie-rev:";
 /// a word or a number far more often than as a commit.
 const HEX_LENGTHS: std::ops::RangeInclusive<usize> = 7..=40;
 
-/// The revision a link made by [`link_revisions`] points at.
+/// The revision a link made by [`link_revisions`] points at. Comment
+/// authors can write the scheme by hand, so anything but a name the
+/// rewrite itself would link is refused.
 pub fn linked_revision(url: &str) -> Option<&str> {
-    url.strip_prefix(SCHEME)
+    url.strip_prefix(SCHEME).filter(|name| is_hex_name(name))
 }
 
 /// Every token of `text` that is shaped like a revision, in order,
@@ -407,5 +409,30 @@ mod tests {
     fn a_link_names_its_revision() {
         assert_eq!(linked_revision("diffie-rev:1a2b3c4"), Some("1a2b3c4"));
         assert_eq!(linked_revision("https://example.com"), None);
+    }
+
+    #[test]
+    fn a_hand_written_link_must_carry_a_revision_shaped_name() {
+        let full = "1a2b3c4".repeat(6);
+        assert_eq!(
+            linked_revision(&format!("diffie-rev:{}", &full[..40])),
+            Some(&full[..40])
+        );
+        for name in [
+            "",
+            "1a2b3c",
+            "HEAD",
+            "main",
+            "1A2B3C4",
+            "--all",
+            "1a2b3c4 x",
+            &full,
+        ] {
+            assert_eq!(
+                linked_revision(&format!("diffie-rev:{name}")),
+                None,
+                "{name:?}"
+            );
+        }
     }
 }

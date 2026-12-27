@@ -9,7 +9,7 @@
 //! Combining non-contiguous commits needs scratch objects, and those go to
 //! a temporary object directory that borrows the real one as an alternate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -916,6 +916,36 @@ impl ReviewBackend for GitCli {
                 &spec,
             ])?
             .is_some())
+    }
+
+    fn commits_among(&self, names: &[&str]) -> Result<HashSet<String>> {
+        // A line break would split one name into two requests.
+        let names: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| !name.contains(['\n', '\r']))
+            .collect();
+        if names.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // Stdin lines are objects to git, never options.
+        let requests: String = names
+            .iter()
+            .map(|name| format!("{name}^{{commit}}\n"))
+            .collect();
+        let answers = run(
+            &mut self.command(),
+            &["cat-file", "--batch-check"],
+            Some(requests.as_bytes()),
+        )?;
+        // One answer per request, in order: `<id> commit <size>` for a
+        // commit, the request and `missing` or `ambiguous` otherwise.
+        Ok(names
+            .into_iter()
+            .zip(answers.lines())
+            .filter(|(_, answer)| answer.split(' ').nth(1) == Some("commit"))
+            .map(|(name, _)| name.to_string())
+            .collect())
     }
 
     fn has_uncommitted_changes(&self) -> Result<bool> {

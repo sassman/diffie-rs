@@ -3,6 +3,8 @@
 //! Every method blocks. The UI must call them from a background task, never
 //! from the render path, and must be able to show a loading state for each.
 
+use std::collections::HashSet;
+
 use crate::model::{
     BlameLine, ChangedRegion, Commit, Comparison, ConflictFile, ConflictLabels, LineOrigin, Oid,
     PredictedConflict, RepoState, ResolutionPush, Resolved, Scope, ScopedPatch,
@@ -126,6 +128,11 @@ pub trait ReviewBackend: Send + Sync {
     /// window opens on an empty review, and tells an unfetched pull
     /// request from a fetched one.
     fn revision_exists(&self, revision: &str) -> Result<bool>;
+
+    /// Those of `names` that name a commit here, an ambiguous one left
+    /// out. Asked in one go: the names come from comment text, which
+    /// anyone can fill with as many as they like.
+    fn commits_among(&self, names: &[&str]) -> Result<HashSet<String>>;
 
     /// Whether the working tree holds anything an uncommitted review
     /// would show: changes against HEAD, staged or not, and untracked
