@@ -468,15 +468,13 @@ Decided:
   text - bare or in backticks, never inside a fenced block, a URL or an
   existing link. The link is drawn in the theme's link colour and
   underlined at all times, not only under the pointer (owner, 2026-12-26).
+  A plain click follows it, as does Cmd/Ctrl-click (owner, 2026-12-27).
   The rewrite is display only: the review file, the edit box and the
   prompt copies keep the text as written.
 
 Assumed:
 
 - The comment box names the commit it will attach to before saving.
-- A revision link follows on a plain click as well as Cmd/Ctrl-click: a
-  link that is always drawn as one and ignores the plain click reads as
-  broken (issue #28 asked for Cmd-click only).
 - Following a revision link costs a reload only when the view lacks the
   commit. In the Custom scope a commit outside the picks joins them; New
   for me and Whole branch already cover every commit and keep their
