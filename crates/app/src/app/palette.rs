@@ -98,8 +98,8 @@ impl ReviewApp {
             PaletteEntry {
                 command: PaletteCommand::ToggleMarkdownPreview,
                 label: match self.markdown_target() {
-                    Some(path) if self.review.markdown_shown.contains(path.as_str()) => {
-                        "Hide rendered Markdown"
+                    Some(path) if self.review.markdown_shown.contains_key(path.as_str()) => {
+                        "Back from rendered Markdown to the diff"
                     }
                     _ => "Preview rendered Markdown",
                 }

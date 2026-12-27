@@ -305,24 +305,36 @@ Decided:
   main content can follow it just as well).
 - The file panel runs the full height of the diff view.
 - The file panel is condensed, not spacious.
-- A changed Markdown file offers a rendered preview of its changes. It
-  opens under the file header and the diff stays below it, so unchanged
-  lines can still be expanded there, and the preview follows: lines
-  disclosed in the diff join the preview (the owner reported their absence
-  as a bug, 2026-12-26). The control is not called "Read": the owner found
-  that name counter-intuitive (2026-12-25).
+- A changed Markdown file offers a rendered preview of its changes. The
+  preview replaces the file's diff while it is on, and only turning it
+  off brings the diff back (owner, 2026-12-27; first the preview opened
+  above the diff, which the owner found confusing). Lines the reviewer
+  disclosed in the diff before switching are part of the preview (the
+  owner reported their absence as a bug, 2026-12-26). The control is not
+  called "Read": the owner found that name counter-intuitive (2026-12-25).
+- Preview mode is marked: the eye button turns yellow (the theme's
+  warning colour) and the file header's bottom border is drawn in the
+  same colour from edge to edge, and stays with the pinned header while
+  the preview scrolls (owner, 2026-12-27).
+- An icon-only eye button beside the file name and the `m` key toggle the
+  preview, per file, and it starts closed (owner, 2026-12-27; `p` was
+  considered and stays with "previous comment"). It shows the new side
+  only, as whole blocks (a table, list or code fence is never cut), with a
+  short neighbouring block either side and the heading above; a quiet
+  "N unchanged lines" note stands for what lies between excerpts. A long
+  table or list shows only its head and the changed rows or items. Lines
+  disclosed in the diff bring their whole blocks, untrimmed and without
+  neighbours. The preview is a reading surface and the one exception to
+  the tight sizing below: 15 px text in the interface font and a column of
+  about 70 characters. Dark themes give each heading level a colour, after
+  the owner's Obsidian with Gruvbox as the named inspiration (2026-12-25);
+  light themes keep headings in the text colour.
 
-Assumed, for the Markdown preview: an icon-only eye button beside the file
-name and the `m` key toggle it, per file, and it starts closed. It shows the
-new side only, as whole blocks (a table, list or code fence is never cut),
-with a short neighbouring block either side and the heading above; a quiet
-"N unchanged lines" note stands for what lies between excerpts. A long table or list
-shows only its head and the changed rows or items. Lines disclosed in the
-diff bring their whole blocks, untrimmed and without neighbours. The preview is a reading
-surface and the one exception to the tight sizing below: 15 px text in the
-interface font and a column of about 70 characters. Dark themes give each
-heading level a colour, after the owner's Obsidian with Gruvbox as the named
-inspiration (2026-12-25); light themes keep headings in the text colour.
+Assumed, for the Markdown preview: any other way of showing a previewed
+file's rows again ends its preview - expanding it from its header, expand
+all, or a jump to one of its lines. Ticking the file reviewed and collapse
+all put the preview away with the file. Leaving the preview restores the
+file as it was, so one that was collapsed before stays collapsed.
 
 Assumed: generated files such as lockfiles start collapsed; the tree shows a
 status letter, open-comment count, added and removed lines, and a tick for

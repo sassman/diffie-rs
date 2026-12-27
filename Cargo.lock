@@ -1532,7 +1532,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2133,7 +2133,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.1.0"
-source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#2f13b01c907a2ad5434b670a4e302ef748045da3"
+source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#051b1a87f927345882f8d2173d8b82d77772d0bb"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2175,7 +2175,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.1.0"
-source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#2f13b01c907a2ad5434b670a4e302ef748045da3"
+source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#051b1a87f927345882f8d2173d8b82d77772d0bb"
 dependencies = [
  "anyhow",
  "core-text",
@@ -2224,7 +2224,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "1.1.0"
-source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#2f13b01c907a2ad5434b670a4e302ef748045da3"
+source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#051b1a87f927345882f8d2173d8b82d77772d0bb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2597,7 +2597,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "1.1.0"
-source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#2f13b01c907a2ad5434b670a4e302ef748045da3"
+source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#051b1a87f927345882f8d2173d8b82d77772d0bb"
 dependencies = [
  "gpui",
  "gpui-base",
@@ -2613,7 +2613,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "1.1.0"
-source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#2f13b01c907a2ad5434b670a4e302ef748045da3"
+source = "git+https://github.com/sassman/gpui-kit?branch=diffie-kit-1.1#051b1a87f927345882f8d2173d8b82d77772d0bb"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5344,7 +5344,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5935,7 +5935,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -6682,10 +6682,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7862,7 +7862,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

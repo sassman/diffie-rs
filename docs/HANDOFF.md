@@ -158,7 +158,7 @@ Be exact about this when you report further work.
 | Kit fork additions (`on_text_hover` including the modifier-at-rest case, `on_text_click` and its claim, `has_line`, `DiffFile::excerpts`) | Kit tests with simulated pointer and modifier events, macOS, 2026-11-18. The pointing-hand cursor and the underline style compile and render in those tests; how they look was not seen |
 | Symbol navigation in the window: Cmd-hover link styling and cursor, Cmd-click landing inside the diff with the focus mark, the origin card for a name from another crate, "Copy symbol" in the context menu, the tie dialog, a definition entry (excerpt rows, header note and x, panel row), Cmd+[ back from each, chained jumps inside an entry | Compiled, clippy-clean. The window was started once against this repository and loaded with the views built; **no gesture was exercised** - synthetic mouse events do not reach the handlers (see the orphan row above) |
 | Moved-code folds surviving the earlier-comments toggle (`sync_diff_files` puts them back after `set_files`; before, the toggle dropped them whenever orphan entries existed) | Compiled; not seen on screen |
-| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader under the header with the diff below it, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. The preview growing with lines disclosed in the diff (2026-12-26) is unit-tested on both sides (the Kit accessor, the excerpt cut) and **not seen on screen**. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
+| Markdown preview (`app/markdown.rs`): the eye button beside the file name and `m`, the reader in place of the file's diff (the file is collapsed in the Kit while its preview is on, and the Kit draws file annotations under collapsed headers), marked by the yellow eye and header border, excerpts cut on block boundaries with "N unchanged lines" notes | Seen on screen, macOS, 2026-12-25, in all three themes, opened with `m` and through the command palette: headings, lists, task lists, tables, quotes, links, inline and fenced code with syntax colours, the button's on and off look, and this document's own long table and list cut down to the changed row and item. Excerpt rules are unit-tested. Seen on screen on Kit 1.1.0, macOS, 2026-12-27, dark theme only: the preview replacing the diff and `m` bringing the diff back, the yellow eye and header border, and a preview grown by lines disclosed through a search jump. **Not seen**: a preview ended by the header chevron, expand all or a jump; ticking reviewed and collapse all; the light themes after this change. The header border is the Kit's `header_accent`, which the pinned header copy shares; the marker staying while a long preview scrolls is by construction and **not seen** (synthetic wheel events do not reach the diff). One capture, taken after a search jump and then `m`, showed a long preview scrolled with no pinned header at all; not reproduced by hand. **Not exercised**: the button's click (synthetic clicks do not reach the handlers), Windows and Linux |
 
 ## Build, run, test
 
@@ -676,8 +676,8 @@ actually exercised):
   generated, unchanged-reviewed and removed files as collapsed headers, `Simple` hunk bands,
   auto-unified when the window is too narrow with the manual choice kept.
   A changed Markdown file has an eye button beside its name (and `m`) that
-  opens a rendered preview of the changed blocks under the header; the diff
-  stays below it. Known gaps: emphasis inside a heading or inside
+  shows a rendered preview of the changed blocks in place of the diff
+  until it is turned off. Known gaps: emphasis inside a heading or inside
   strong text slants but drops to the regular weight (only the regular
   italic cut of Inter is embedded), and relative links and images do not
   resolve. Unchanged lines disclosed in the diff join the preview
@@ -941,8 +941,8 @@ On main, in this order, each one small enough to show the owner:
   (`DiffFold` + `DiffState::set_folds`, the labeled click-to-reveal rows
   the moved-code feature renders), the change-navigation mark,
   `scroll_to_top_line` (which the jump-back restore rides on), the
-  conflict resolver, and `expanded_lines` (which the Markdown preview
-  follows). Bulk collapse, pinned file headers, span highlights and the
+  conflict resolver, `expanded_lines` (which the Markdown preview
+  follows) and `header_accent` (its preview marker). Bulk collapse, pinned file headers, span highlights and the
   text pointer API come from upstream now; the fork's per-panel
   horizontal scrolling in split view was not taken upstream and is gone.
   The move from Kit 0.9.1 to 1.1.0 compiled after two changes in
