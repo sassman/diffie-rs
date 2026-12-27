@@ -703,9 +703,15 @@ Decided (owner, 2026-11-16):
   file made.
 - Stored so far: the manual split-or-unified choice (the narrow-window
   fallback is a fallback, never stored) and the window's windowed bounds
-  in global coordinates - position, size, and through the origin the
-  screen. Maximized and fullscreen keep the last windowed bounds instead
-  of overwriting them.
+  with the display they were on - position, size and screen. Maximized
+  and fullscreen keep the last windowed bounds instead of overwriting
+  them. The display is stored by its persistent id: the origin alone
+  does not name the screen, because macOS reports it relative to the
+  window's own display (the owner reported windows reopening mostly off
+  screen with a second monitor, 2026-12-27).
+- A window always reopens wholly on a screen: on its remembered display,
+  or on the primary one when that display is gone or was never recorded,
+  moved and shrunk to fit if need be.
 - Missing or unreadable settings are the defaults, logged, never fatal.
   Unknown keys are ignored and missing ones default, so older and newer
   builds share the file.

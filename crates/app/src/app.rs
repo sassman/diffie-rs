@@ -1332,8 +1332,12 @@ impl ReviewApp {
                     y: f32::from(bounds.origin.y),
                     width: f32::from(bounds.size.width),
                     height: f32::from(bounds.size.height),
+                    display: window
+                        .display(cx)
+                        .and_then(|display| display.uuid().ok())
+                        .map(|uuid| uuid.to_string()),
                 };
-                if this.settings.window != Some(window) {
+                if this.settings.window.as_ref() != Some(&window) {
                     this.settings.window = Some(window);
                     this.persist_settings(cx);
                 }
