@@ -250,6 +250,8 @@ fn scan_line(line: &str, start: usize, found: &mut Vec<Token>) -> Option<usize> 
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     fn linked(text: &str) -> String {
@@ -405,34 +407,24 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_link_names_its_revision() {
-        assert_eq!(linked_revision("diffie-rev:1a2b3c4"), Some("1a2b3c4"));
-        assert_eq!(linked_revision("https://example.com"), None);
-    }
-
-    #[test]
-    fn a_hand_written_link_must_carry_a_revision_shaped_name() {
-        let full = "1a2b3c4".repeat(6);
-        assert_eq!(
-            linked_revision(&format!("diffie-rev:{}", &full[..40])),
-            Some(&full[..40])
-        );
-        for name in [
-            "",
-            "1a2b3c",
-            "HEAD",
-            "main",
-            "1A2B3C4",
-            "--all",
-            "1a2b3c4 x",
-            &full,
-        ] {
-            assert_eq!(
-                linked_revision(&format!("diffie-rev:{name}")),
-                None,
-                "{name:?}"
-            );
-        }
+    // Comment authors can write the scheme by hand, so only a name the
+    // rewrite itself would link gets through.
+    #[rstest]
+    #[case::abbreviated("diffie-rev:1a2b3c4", Some("1a2b3c4"))]
+    #[case::full(
+        "diffie-rev:1a2b3c41a2b3c41a2b3c41a2b3c41a2b3c41a2b3",
+        Some("1a2b3c41a2b3c41a2b3c41a2b3c41a2b3c41a2b3")
+    )]
+    #[case::another_scheme("https://example.com", None)]
+    #[case::empty("diffie-rev:", None)]
+    #[case::too_short("diffie-rev:1a2b3c", None)]
+    #[case::too_long("diffie-rev:1a2b3c41a2b3c41a2b3c41a2b3c41a2b3c41a2b3c", None)]
+    #[case::uppercase("diffie-rev:1A2B3C4", None)]
+    #[case::symbolic_name("diffie-rev:HEAD", None)]
+    #[case::branch("diffie-rev:main", None)]
+    #[case::option("diffie-rev:--all", None)]
+    #[case::with_a_space("diffie-rev:1a2b3c4 x", None)]
+    fn a_link_names_its_revision(#[case] url: &str, #[case] revision: Option<&str>) {
+        assert_eq!(linked_revision(url), revision);
     }
 }
