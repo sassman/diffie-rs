@@ -603,6 +603,8 @@ footer { border-top: 1px solid rgba(255, 255, 255, .05); padding: 3rem 0; }
 .foot-links a { display: inline-flex; align-items: center; min-height: 44px; }
 .foot-links a:hover { color: #fff; }
 .foot-copy { margin-top: 2rem; font-size: .8125rem; color: var(--fg-mute); }
+.foot-copy a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, .25); }
+.foot-copy a:hover { color: #fff; text-decoration-color: currentColor; }
 
 /* ---- motion ---- */
 
