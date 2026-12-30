@@ -5,7 +5,7 @@
 <h1 align="center">diffie</h1>
 
 <p align="center">
-  Review git changes natively, comment on lines, hand the review to your agent.
+  Read the change yourself. Comment on lines, let your agent answer, decide what is done.
 </p>
 
 <p align="center">
@@ -19,6 +19,11 @@ A native desktop app for reviewing git changes across several commits or a
 whole branch, with comments on lines and selections. Rust and GPUI Kit, for
 macOS, Windows and Linux.
 
+diffie is for engineers who stay accountable for the code they merge, whoever
+or whatever wrote it. As changesets grow, it keeps them readable, so the call
+on whether a change meets your standards and fits your architecture stays
+yours.
+
 A GitHub PR needs the code pushed first, costs your agent tokens fetching
 comments through the API, and its replies would land under your own account.
 diffie reviews earlier, while changes are still cheap to rework, and your
@@ -30,8 +35,10 @@ agent reads and answers a local file directly.
 
 ## Features
 
-- Comment on a line or selection; your agent reads it back and answers or
-  fixes the code, right in the thread, no tool switch
+- You decide: your agent can reply in a thread or fix the code, but never
+  resolve a comment
+- Comment on a line or selection; your agent reads it back and answers, right
+  in the thread, no tool switch
 - Review a whole branch, a commit range, or uncommitted changes
 - Pick and skip commits in the range, gaps allowed
 - Comments anchor to the commit that wrote the line and survive rebases
@@ -130,6 +137,7 @@ Working from a checkout, link it instead so `git pull` updates it:
 ln -s "$PWD/skills/diffie-review" ~/.claude/skills/diffie-review
 ```
 
+The agent does a first pass and answers your comments; judging stays with you.
 Then tell the agent "Let me review", and "address the findings" once you are
 done commenting.
 
