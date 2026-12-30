@@ -13,7 +13,6 @@
   <a href="https://github.com/sassman/diffie-rs/releases/latest"><img src="https://img.shields.io/github/v/release/sassman/diffie-rs?label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-informational" alt="Platforms: macOS, Linux, Windows">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI%20Kit-orange" alt="Built with Rust and GPUI Kit">
-  <img src="https://img.shields.io/badge/status-early%20alpha-yellow" alt="Status: early alpha">
 </p>
 
 A native desktop app for reviewing git changes across several commits or a
@@ -136,7 +135,7 @@ done commenting.
 
 ## Development
 
-This is an early alpha, designed and built in the open. Start with:
+diffie is designed and built in the open. Start with:
 
 - `docs/HANDOFF.md`: what exists, what was verified, what is next.
 - `docs/design-decisions.md`: how the app is meant to behave.
