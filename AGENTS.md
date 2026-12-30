@@ -10,6 +10,11 @@ A native desktop app for reviewing git changes across several commits or a
 whole branch, with comments on lines and selections. Rust, GPUI Kit, macOS,
 Windows and Linux.
 
+It is for engineers who stay accountable for the code they merge, whoever or
+whatever wrote it. As changesets grow, it keeps them readable, so taste and
+judgment stay with the reviewer. Write copy in that voice (read, judge,
+standards, your call) and never as autopilot.
+
 ## Hard constraints
 
 1. **No web technology.** No Tauri, webview, HTML, CSS or JavaScript in the

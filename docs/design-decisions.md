@@ -21,6 +21,14 @@ branch, or a hand-picked subset, with comments and suggestions on any line or
 selection. It exists because existing diff viewers are weak at multi-commit
 review and at annotating.
 
+Audience (Decided, 2026-12-30): engineers who stay accountable for the code
+they merge, whoever or whatever wrote it. Some have no AI in their flow; others
+work with agents and care that the output meets their standards and the
+architecture they have in mind. Agents make changesets bigger, so the app's job
+is to keep big work readable and reviewable, with taste and judgment left to
+the reviewer. Copy says read, judge, standards, your call; it never promises
+autopilot, and it does not name or mock other audiences.
+
 Baseline (Decided): GitHub's pull request "Files changed" view plus the ideas
 of difit, but not in a browser and more ergonomic.
 
