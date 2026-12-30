@@ -838,6 +838,9 @@ struct Snapshot {
     /// The comparison's target name, for the forecast warning's wording.
     forecast_target: SharedString,
     pictures: Arc<images::Pictures>,
+    picture_views: images::PictureViews,
+    /// The Diff's layout right now: unified shows pictures as a swipe.
+    unified: bool,
 }
 
 /// A line's resolved threads, behind one gutter-lane marker.
@@ -4067,6 +4070,8 @@ impl ReviewApp {
             hovered_line: self.review.hovered_line.clone(),
             forecast_target: self.review.comparison.target.clone().into(),
             pictures: self.pictures.shown.clone(),
+            picture_views: self.pictures.views.clone(),
+            unified: self.diff.read(cx).mode() == DiffMode::Unified,
         }
     }
 
@@ -6356,7 +6361,7 @@ impl ReviewApp {
             .span_highlights(span_highlights)
             .hunk_separator(DiffHunkSeparator::Simple)
             .annotations(annotations)
-            .render_annotation(move |annotation, _, cx| {
+            .render_annotation(move |annotation, window, cx| {
                 let (snapshot, owner) = &for_annotations;
                 // Pictures and Markdown previews are the file annotations;
                 // threads and the draft sit on lines.
@@ -6373,7 +6378,15 @@ impl ReviewApp {
                         };
                     }
                     return match snapshot.pictures.get(path) {
-                        Some(sides) => images::render_pictures(sides, cx),
+                        Some(sides) => images::render_pictures(
+                            path,
+                            sides,
+                            &snapshot.picture_views,
+                            owner,
+                            snapshot.unified,
+                            window.viewport_size().height / 2.,
+                            cx,
+                        ),
                         None => div().into_any_element(),
                     };
                 }
@@ -6761,6 +6774,13 @@ impl ReviewApp {
                                 }),
                         )
                     })
+                    .children(images::swipe_button(
+                        &path,
+                        &snapshot.pictures,
+                        &snapshot.picture_views,
+                        &owner,
+                        snapshot.unified,
+                    ))
                     // Orphan snippet and definition entries are not
                     // reviewable: no tick.
                     .when(

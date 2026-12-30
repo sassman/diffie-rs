@@ -4,8 +4,13 @@
 //! `new_blob`), so the pictures follow whatever the scope diffs between
 //! without this module knowing how the scope picked its sides.
 
+use std::cell::RefCell;
+
 use super::*;
-use gpui_kit::{Image, ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, img};
+use gpui_kit::{
+    Bounds, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, RenderImage,
+    SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, canvas, img, relative,
+};
 
 /// Taller pictures scale down to this, so one screenshot cannot push the
 /// rest of the review off screen.
@@ -31,6 +36,7 @@ pub(super) type Pictures = HashMap<String, PictureSides>;
 /// files on screen no longer match.
 pub(super) struct PictureStore {
     pub(super) shown: Arc<Pictures>,
+    pub(super) views: PictureViews,
     /// What the read in flight is fetching, so a sync that wants the same
     /// lets it finish.
     reading: Vec<Wanted>,
@@ -42,9 +48,51 @@ impl Default for PictureStore {
     fn default() -> Self {
         Self {
             shown: Arc::default(),
+            views: PictureViews::default(),
             reading: Vec::new(),
             _read: Task::ready(()),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PictureView {
+    /// Where the divider of the swipe frame sits, 0 (all new) to 1 (all old).
+    split: f32,
+    /// This file shows the swipe frame in the split layout too.
+    swipe: bool,
+}
+
+impl Default for PictureView {
+    fn default() -> Self {
+        Self {
+            split: 0.5,
+            swipe: false,
+        }
+    }
+}
+
+/// The divider and swipe choice of each picture file, by path. Not tied to the content ids,
+/// so it survives a refresh of the scope.
+#[derive(Clone, Default)]
+pub(super) struct PictureViews {
+    by_path: Arc<HashMap<String, PictureView>>,
+    /// Where each swipe frame was last painted. Annotation callbacks get no
+    /// layout of their own, and a drag arrives in window coordinates.
+    frames: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+}
+
+impl PictureViews {
+    fn get(&self, path: &str) -> PictureView {
+        self.by_path.get(path).copied().unwrap_or_default()
+    }
+
+    fn update(&mut self, path: &str, change: impl FnOnce(&mut PictureView)) {
+        change(
+            Arc::make_mut(&mut self.by_path)
+                .entry(path.to_owned())
+                .or_default(),
+        );
     }
 }
 
@@ -332,13 +380,34 @@ fn decode(format: ImageFormat, bytes: Vec<u8>, renderer: &SvgRenderer) -> Pictur
     })
 }
 
-/// The annotation card's content: before on the left, after on the right,
-/// like the split diff's sides. A file with one side shows that one alone.
-pub(super) fn render_pictures(sides: &PictureSides, cx: &App) -> AnyElement {
+/// The annotation card's content, following the diff's layout. Split: the
+/// sides next to each other, before on the left and after on the right,
+/// unless the file's header button chose the swipe frame. Unified: a file
+/// with both pictures gets the swipe frame, one frame with a draggable
+/// divider. A file with one side, or a side that cannot be drawn, keeps the
+/// sides layout in both.
+pub(super) fn render_pictures(
+    path: &str,
+    sides: &PictureSides,
+    views: &PictureViews,
+    owner: &WeakEntity<ReviewApp>,
+    unified: bool,
+    max_height: Pixels,
+    cx: &App,
+) -> AnyElement {
+    if let (PictureSide::Shown(old), PictureSide::Shown(new)) = (&sides.old, &sides.new)
+        && (unified || views.get(path).swipe)
+    {
+        return render_swipe(path, old, new, views, owner, max_height, cx);
+    }
     let lone = matches!(
         (&sides.old, &sides.new),
         (PictureSide::Absent, _) | (_, PictureSide::Absent)
     );
+    render_sides(sides, lone, cx)
+}
+
+fn render_sides(sides: &PictureSides, lone: bool, cx: &App) -> AnyElement {
     let (before, after) = if lone {
         ("Removed", "Added")
     } else {
@@ -353,6 +422,225 @@ pub(super) fn render_pictures(sides: &PictureSides, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The file header's button that swaps one file between the sides and the
+/// swipe frame. `None` unless the split layout is on and both pictures are
+/// drawn: the unified layout has no other picture layout to go back to, and
+/// a file with one side has nothing to compare. Icon-only, so it carries a
+/// tooltip.
+pub(super) fn swipe_button(
+    path: &str,
+    pictures: &Pictures,
+    views: &PictureViews,
+    owner: &WeakEntity<ReviewApp>,
+    unified: bool,
+) -> Option<Button> {
+    let both = pictures.get(path).is_some_and(|sides| {
+        matches!(
+            (&sides.old, &sides.new),
+            (PictureSide::Shown(_), PictureSide::Shown(_))
+        )
+    });
+    if unified || !both {
+        return None;
+    }
+    let swiped = views.get(path).swipe;
+    let path = path.to_owned();
+    let owner = owner.clone();
+    Some(
+        Button::new(SharedString::from(format!("swipe-{path}")))
+            .outline()
+            .xsmall()
+            .w(px(24.))
+            .h(px(18.))
+            .icon(Icon::new(Lucide::SquareSplitHorizontal))
+            .selected(swiped)
+            .tooltip(if swiped {
+                "Show before and after side by side"
+            } else {
+                "Compare with a divider you drag"
+            })
+            .on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.pictures
+                        .views
+                        .update(&path, |view| view.swipe = !view.swipe);
+                    cx.notify();
+                });
+            }),
+    )
+}
+
+/// Old on the left of the divider, new on the right, both at one scale.
+/// The frame takes the width the card offers - pictures are enlarged for
+/// it - until it reaches `max_height`. Pictures of different sizes share
+/// the frame that holds the larger of each dimension, anchored top left.
+fn render_swipe(
+    path: &str,
+    old: &Picture,
+    new: &Picture,
+    views: &PictureViews,
+    owner: &WeakEntity<ReviewApp>,
+    max_height: Pixels,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let split = views.get(path).split;
+    let (width, height) = (old.width.max(new.width), old.height.max(new.height));
+    let ratio = width / height;
+    let frame_width = f32::from(max_height) * ratio;
+    let layer = |picture: &Picture| {
+        img(picture.image.clone())
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(relative(picture.width / width))
+            .h(relative(picture.height / height))
+    };
+
+    // Every drag position goes through here, from the press and from moves
+    // with the button held.
+    let set = {
+        let (path, owner, frames) = (path.to_owned(), owner.clone(), views.frames.clone());
+        Rc::new(move |x: Pixels, cx: &mut App| {
+            let Some(bounds) = frames.borrow().get(&path).copied() else {
+                return;
+            };
+            let across = f32::from(bounds.size.width);
+            if across <= 0. {
+                return;
+            }
+            let split = (f32::from(x - bounds.origin.x) / across).clamp(0., 1.);
+            let _ = owner.update(cx, |this, cx| {
+                this.pictures.views.update(&path, |view| view.split = split);
+                cx.notify();
+            });
+        })
+    };
+    let (on_down, on_move) = (set.clone(), set);
+    let frames = views.frames.clone();
+    let key = path.to_owned();
+
+    let frame = div()
+        .relative()
+        .w_full()
+        .max_w(px(frame_width))
+        .aspect_ratio(ratio)
+        .overflow_hidden()
+        .cursor_col_resize()
+        .child(layer(new))
+        // The old layer is clipped to the divider's left. Its content box
+        // is the whole frame again (`1 / split` of the clip), so both
+        // pictures keep their place while the clip moves.
+        .when(split > 0., |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h_full()
+                    .w(relative(split))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .h_full()
+                            .w(relative(1. / split))
+                            .child(layer(old)),
+                    ),
+            )
+        })
+        // The edges keep the line readable on light and dark pictures alike.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(split))
+                .w(px(4.))
+                .ml(px(-2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.foreground)
+                .border_x_1()
+                .border_color(theme.background)
+                // A chunky accent grip with arrows: a bare line reads as a
+                // seam in the picture, not as something to drag.
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(22.))
+                        .h(px(36.))
+                        .rounded_md()
+                        .bg(theme.primary)
+                        .border_2()
+                        .border_color(theme.background)
+                        .child(
+                            Icon::new(Lucide::ChevronsLeftRight)
+                                .size_4()
+                                .text_color(theme.primary_foreground),
+                        ),
+                ),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    frames.borrow_mut().insert(key.clone(), bounds);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        // Else the Diff underneath starts a text selection from the press.
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            on_down(event.position.x, cx);
+        })
+        .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                cx.stop_propagation();
+                on_move(event.position.x, cx);
+            }
+        });
+
+    let caption = |label: &str, picture: &Picture| {
+        div()
+            .text_size(px(11.))
+            .text_color(muted)
+            .child(picture_caption(label, picture))
+    };
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(
+            h_flex()
+                .w_full()
+                .max_w(px(frame_width))
+                .justify_between()
+                .gap_3()
+                .child(caption("Before", old))
+                .child(caption("After", new)),
+        )
+        // Wrapped like a side picture: as a direct child of the column the
+        // frame's height follows the pane's width and ignores its width cap.
+        .child(div().w_full().child(frame))
+        .into_any_element()
+}
+
+fn picture_caption(label: &str, picture: &Picture) -> String {
+    format!(
+        "{label} · {}×{} · {}",
+        picture.width.round(),
+        picture.height.round(),
+        byte_size(picture.bytes)
+    )
+}
+
 fn render_side(label: &str, side: &PictureSide, cx: &App) -> Option<Div> {
     let muted = cx.theme().muted_foreground;
     let (caption, body) = match side {
@@ -364,12 +652,7 @@ fn render_side(label: &str, side: &PictureSide, cx: &App) -> Option<Div> {
             let ratio = picture.width / picture.height;
             let width = picture.width.min(MAX_HEIGHT * ratio);
             (
-                format!(
-                    "{label} · {}×{} · {}",
-                    picture.width.round(),
-                    picture.height.round(),
-                    byte_size(picture.bytes)
-                ),
+                picture_caption(label, picture),
                 // `img` sizes itself to the picture's own pixels whenever a
                 // side is left to it, which would overflow a narrow column.
                 // The frame carries the shape instead and the image fills it.
