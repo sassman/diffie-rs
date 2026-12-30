@@ -398,6 +398,10 @@ header nav.scrolled {
   .show-row.flip .show-media { order: 1; }
   /* a clip far wider than it is tall reads as a band, not as half a row */
   .show-row.wide { grid-template-columns: 1fr; gap: 2rem; }
+  /* a clip with fine detail gets the larger column; columns follow the
+     visual order, so a flipped row lists the media first */
+  .show-row.big { grid-template-columns: 2fr 3fr; }
+  .show-row.big.flip { grid-template-columns: 3fr 2fr; }
 }
 .show-row.wide .show-text { max-width: 40rem; }
 .show-text .num { font-family: var(--mono); font-size: .875rem; color: var(--brand-300); }
