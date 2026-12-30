@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1](https://github.com/sassman/diffie-rs/compare/v0.6.0...v0.6.1) - 2026-12-27
+
+
+### Bug Fixes
+
+- Start the app again and let the footer shortcuts work anywhere ([#39](https://github.com/sassman/diffie-rs/pull/39)) by @sassman in [#39](https://github.com/sassman/diffie-rs/pull/39)
+
+  - The app crashed on launch (`the embedded themes must parse: duplicate
+  field 'link'`): the light theme carried the `link` colour twice after
+  two merged changes. The duplicate is gone.
+  - The footer shortcuts (`] [`, `} {`, `1 2 3`, `r`, `c`, `n p`, `/`,
+  `s`, `o`, `t`, `m`, `zM zR`, back and forward) now work after a click
+  anywhere in the window, not only once the diff has focus. They stay
+  inert while a text box has focus: the commit picker, the search, or a
+  comment or answer box.
+  - `AGENTS.md` now records that the single-letter keys are no longer
+  Diff-only.
+
+  ---------
+
+
 ## [0.6.0](https://github.com/sassman/diffie-rs/compare/v0.5.0...v0.6.0) - 2026-12-27
 
 
