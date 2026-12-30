@@ -5,14 +5,6 @@
 # cannot replace; only a direct dependency going unmaintained is ours to act
 # on. Vulnerabilities still fail the check wherever they sit.
 unmaintained = "workspace"
-ignore = [
-    # zbus 5 has no fixed release (z-galaxy/zbus#2264 asks for a backport),
-    # and GPUI's Linux platform needs it through accesskit_unix and atspi,
-    # which have not moved to zbus 6. A peer on the session bus could cut
-    # diffie off from it, which costs accessibility and portal dialogs,
-    # not data. Remove once the tree is off zbus 5.
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 via GPUI's Linux platform; no fixed 5.x release" },
-]
 
 [licenses]
 # Permissive licenses only. The one weak-copyleft entry (MPL) is linked, not
