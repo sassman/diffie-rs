@@ -99,8 +99,8 @@
       </h1>
       <p class="hero-sub rise" style="animation-delay:.16s">
         A desktop app for reading a change commit by commit: a teammate's pull
-        request, a contributor's branch, or what your agent wrote overnight.
-        You comment, they fix, you decide.
+        request, a contributor's branch, or what your agent wrote.
+        You read it, you comment, you decide.
       </p>
       <div class="hero-ctas rise" style="animation-delay:.22s">
         <a class="btn-primary" href="#install">Install diffie</a>
@@ -130,8 +130,9 @@
     <div class="container">
       <div class="section-head">
         <h2>Features</h2>
-        <p>Pick the commits worth reading, comment where the code was written, and
-           come back later to only what changed.</p>
+        <p>Your agent reviews first. You review for standards, architecture and the
+           call that is yours: pick the commits worth reading, comment where the
+           code was written, and come back to only what changed.</p>
       </div>
       <div class="cards">
         <div class="card glass">
@@ -398,7 +399,7 @@
           <ul>
             <li><strong>Mechanical changes, folded away</strong>
                 <span>big renames, moved functions and repeated edits, so your attention
-                  goes to the rest</span></li>
+                  goes to the judgment calls</span></li>
           </ul>
         </div>
         <div class="road-col glass">
@@ -407,7 +408,7 @@
             <li><strong>Create a PR from the app</strong>
                 <span>a prefilled dialog, drafted by AI, tweakable to your own style</span></li>
             <li><strong>Realtime agent interaction</strong>
-                <span>writing a comment triggers the agent; the app signals the answer</span></li>
+                <span>writing a comment triggers the agent and the answer arrives while you keep reading</span></li>
             <li><strong>Git basics through the palette</strong>
                 <span>commit the reviewed files, push the branch</span></li>
             <li><strong>Switch source or target in place</strong>
@@ -430,13 +431,23 @@
       </div>
       <div class="faq-list">
         <details class="glass">
+          <summary>Who is diffie for?
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </summary>
+          <p>Engineers who read the code, with or without an agent. Some review a
+             teammate's work. Others work with an agent and want its output held to
+             their own standard and the architecture they have in mind. Either way
+             the agent's review is where yours starts; the call stays yours.</p>
+        </details>
+        <details class="glass">
           <summary>What is diffie?
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </summary>
           <p>A native desktop app for reviewing git changes across several commits or
              a whole branch, with comments on lines and selections. Think GitHub's
              &ldquo;Files changed&rdquo; view outside the browser, built for reading
-             several commits and usable by your coding agent. Written in Rust with
+             several commits and answered by your coding agent, while the judgment stays
+             yours. Written in Rust with
              GPUI, the UI framework behind the Zed editor.</p>
         </details>
         <details class="glass">
