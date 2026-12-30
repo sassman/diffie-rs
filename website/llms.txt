@@ -2,7 +2,7 @@
 
 > diffie is a free, open-source (MIT) native desktop app for reviewing git changes commit by commit: a teammate's pull request, a contributor's branch, or what a coding agent wrote. The reviewer comments on lines and selections, the author or an agent answers, and the reviewer decides what is done.
 
-It is for engineers who read the code, with or without a coding agent: an agent's review is where theirs starts, and their standards and architecture decide what lands.
+It is for engineers who stay accountable for the code they merge, whoever or whatever wrote it. As changesets grow, diffie keeps them readable, so their standards and architecture decide what lands.
 
 diffie is written in Rust with GPUI. It is built and tested on macOS and Windows; Linux builds ship with every release but are not tested yet. Reviewing needs only git. The pull-request features use the GitHub `gh` CLI.
 

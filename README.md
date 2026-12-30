@@ -19,10 +19,10 @@ A native desktop app for reviewing git changes across several commits or a
 whole branch, with comments on lines and selections. Rust and GPUI Kit, for
 macOS, Windows and Linux.
 
-Whether a teammate or your agent wrote the code, you stay the reviewer. diffie
-is for engineers who care that a change meets their standards and fits the
-architecture they have in mind. An agent's review is where yours starts, not
-where it ends.
+diffie is for engineers who stay accountable for the code they merge, whoever
+or whatever wrote it. As changesets grow, it keeps them readable, so the call
+on whether a change meets your standards and fits your architecture stays
+yours.
 
 A GitHub PR needs the code pushed first, costs your agent tokens fetching
 comments through the API, and its replies would land under your own account.
