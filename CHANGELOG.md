@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0](https://github.com/sassman/diffie-rs/compare/v0.6.2...v0.7.0) - 2026-12-31
+
+
+### Features
+
+- Add a draggable swipe compare for image diffs ([#47](https://github.com/sassman/diffie-rs/pull/47)) by @sassman in [#47](https://github.com/sassman/diffie-rs/pull/47)
+
+  Changed pictures can now be compared in one frame: old on the left of a
+  divider, new on the right, and you drag the divider to reveal more of
+  either side. Spotting what moved in a screenshot or an icon no longer
+  means scanning two panes.
+
+  **The unified layout shows the swipe frame.** Both pictures share one
+  frame at one scale, anchored at the top left, so a resized image lines
+  up with its predecessor instead of being squeezed into half a pane. The
+  frame takes the full card width, pictures are enlarged to fill it, and
+  it stops at half the window height so a tall screenshot cannot push the
+  rest of the review off screen. The divider carries an accent handle with
+  arrows, so it reads as something to grab.
+
+  **The split layout keeps side by side.** A button in the file header,
+  left of "Reviewed", swaps a single file over to the swipe frame and
+  back, so one image can be compared closely without leaving split. The
+  choice is per file and lasts for the session.
+
+  A file with only one side (added or removed), or a side that cannot be
+  drawn, keeps the side layout in both modes.
+
+  The website's image diff section now plays a short clip of both layouts
+  in place of the still picture, and its text describes the swipe.
+
+
 ## [0.6.2](https://github.com/sassman/diffie-rs/compare/v0.6.1...v0.6.2) - 2026-12-30
 
 
