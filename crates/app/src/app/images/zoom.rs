@@ -61,6 +61,9 @@ impl Viewport {
     /// Zoomed by `factor`, keeping the picture point under `around` (a
     /// frame fraction) where it is.
     pub(super) fn zoomed(self, factor: f32, around: (f32, f32), max: f32) -> Self {
+        // A frame that grew since can leave the zoom past `max`: zooming in
+        // then holds it, and only zooming out brings it back.
+        let max = if factor > 1. { max.max(self.zoom) } else { max };
         let zoom = (self.zoom * factor).clamp(1., max.max(1.));
         let zoom = if zoom < FIT_SNAP { 1. } else { zoom };
         let keep = |center: f32, around: f32| {
@@ -178,6 +181,14 @@ pub(super) struct CutKey {
     pub(super) block: u32,
 }
 
+impl CutKey {
+    /// Whether the cut holds all that `view` shows of a picture box of
+    /// `size`. One that misses part of it would leave a hole there.
+    pub(super) fn holds(self, view: Viewport, size: (u32, u32)) -> bool {
+        self.region.contains(view.in_view(size, 0.))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CutPlan {
     /// The cut held or on its way serves the view, or none is needed.
@@ -210,13 +221,11 @@ pub(super) fn plan_cut(
             CutPlan::Keep
         };
     };
-    let seen = view.in_view(size, 0.);
     let region = view.in_view(size, MARGIN);
     let longest = region.width.max(region.height).max(1);
     let block = (coverage.ceil() as u32).min(max_side / longest).max(1);
-    let serves = |key: &CutKey| {
-        key.region.contains(seen) && (block..=block + block / 2).contains(&key.block)
-    };
+    let serves =
+        |key: &CutKey| key.holds(view, size) && (block..=block + block / 2).contains(&key.block);
     if held.iter().chain(&in_flight).any(serves) {
         CutPlan::Keep
     } else {
@@ -296,6 +305,8 @@ mod tests {
     #[case::never_below_fit(1.05, 0.5, 8., 1.)]
     #[case::in_and_out_again_is_fit(STEP, 1. / STEP, 8., 1.)]
     #[case::nothing_to_zoom(1., STEP, 1., 1.)]
+    #[case::past_a_bound_that_shrank_zooming_in_holds(8., STEP, 4., 8.)]
+    #[case::past_a_bound_that_shrank_zooming_out_returns(8., 1. / STEP, 4., 4.)]
     fn zoom_steps_stay_within_fit_and_the_bound(
         #[case] from: f32,
         #[case] factor: f32,

@@ -400,7 +400,8 @@ the frame takes the card's full width, enlarging the pictures, up to half
 the window's height; pictures of different sizes share the frame of the
 larger of each dimension, anchored top left at one scale; the divider
 starts in the middle, is kept per file for the session only, and a drag
-that leaves the frame stops following the pointer. A file with one side
+goes on while the pointer is outside the frame, until the button is let go
+(2026-12-31; before, it stopped at the frame's edge). A file with one side
 keeps the side layout in both modes. Decided (owner, 2026-12-30): in
 split, a file with both pictures has an icon button (tooltip) in its
 header, left of "Reviewed", that swaps that file to the swipe frame and back; the choice is per file,

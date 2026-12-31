@@ -10,8 +10,9 @@ use std::cell::RefCell;
 
 use super::*;
 use gpui_kit::{
-    Bounds, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, PinchEvent, Point,
-    RenderImage, SMOOTH_SVG_SCALE_FACTOR, ScrollEvent, SvgRenderer, canvas, img, relative,
+    Bounds, Hitbox, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, PinchEvent, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR,
+    ScrollEvent, StyledImage as _, SvgRenderer, canvas, img, relative,
 };
 use zoom::{CutKey, CutPlan, Viewport};
 
@@ -54,9 +55,6 @@ pub(super) struct PictureStore {
     reading: Vec<Wanted>,
     /// Replacing it drops the read in flight.
     _read: Task<()>,
-    /// The cut each swipe frame is waiting for, by path. Replacing one
-    /// drops the cut in flight.
-    cutting: HashMap<String, Task<()>>,
 }
 
 impl Default for PictureStore {
@@ -66,7 +64,6 @@ impl Default for PictureStore {
             views: PictureViews::default(),
             reading: Vec::new(),
             _read: Task::ready(()),
-            cutting: HashMap::new(),
         }
     }
 }
@@ -91,6 +88,9 @@ impl Default for PictureView {
     }
 }
 
+/// By path: the cut asked for, and the task making it.
+type CutsInFlight = HashMap<String, (CutKey, Task<()>)>;
+
 /// What the held button drags in a swipe frame.
 #[derive(Clone, Copy)]
 enum Drag {
@@ -114,9 +114,10 @@ pub(super) struct PictureViews {
     /// Without it a text selection crossing a frame would move that frame's
     /// divider.
     dragging: Rc<RefCell<Option<(String, Drag)>>>,
-    /// The cut each frame asked for and has not got yet. Paint decides
-    /// what a frame needs, and must not ask for the same cut every frame.
-    wanted: Rc<RefCell<HashMap<String, CutKey>>>,
+    /// The cut each frame asked for and has not got yet, with the task
+    /// making it. Paint decides what a frame needs, and must not ask for
+    /// the same cut every frame; removing an entry drops its cut in flight.
+    cutting: Rc<RefCell<CutsInFlight>>,
 }
 
 impl PictureViews {
@@ -140,17 +141,28 @@ impl PictureViews {
             .map(|(_, drag)| *drag)
     }
 
+    fn cut_in_flight(&self, path: &str) -> Option<CutKey> {
+        self.cutting.borrow().get(path).map(|(key, _)| *key)
+    }
+
     /// Passes on what paint found a file's pictures to need. Deferred: the
     /// owner is out of reach while the window paints.
     fn plan_cut(&self, path: &str, owner: &WeakEntity<ReviewApp>, plan: CutPlan, cx: &mut App) {
-        match plan {
+        let key = match plan {
             CutPlan::Keep => return,
-            CutPlan::Make(key) => self.wanted.borrow_mut().insert(path.to_owned(), key),
-            CutPlan::Drop => self.wanted.borrow_mut().remove(path),
+            CutPlan::Make(key) => Some(key),
+            CutPlan::Drop => None,
         };
         let (path, owner) = (path.to_owned(), owner.clone());
+        // Noted before the deferred call runs: another paint may come first.
+        let mut cutting = self.cutting.borrow_mut();
+        match key {
+            Some(key) => cutting.insert(path.clone(), (key, Task::ready(()))),
+            None => cutting.remove(&path),
+        };
+        drop(cutting);
         cx.defer(move |cx| {
-            let _ = owner.update(cx, |this, cx| this.cut_pictures(&path, plan, cx));
+            let _ = owner.update(cx, |this, cx| this.cut_pictures(&path, key, cx));
         });
     }
 }
@@ -167,6 +179,14 @@ pub(super) struct PictureSides {
 }
 
 impl PictureSides {
+    /// Both pictures, when both sides are drawn.
+    fn both(&self) -> Option<(&Picture, &Picture)> {
+        match (&self.old, &self.new) {
+            (PictureSide::Shown(old), PictureSide::Shown(new)) => Some((old, new)),
+            _ => None,
+        }
+    }
+
     /// Every texture the file holds, the cut's included.
     fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
         [&self.old, &self.new]
@@ -294,15 +314,31 @@ impl ReviewApp {
             .any(|(path, sides)| !current(path, sides))
         {
             let mut dropped = Vec::new();
+            let mut cutting = self.pictures.views.cutting.borrow_mut();
             Arc::make_mut(&mut self.pictures.shown).retain(|path, sides| {
                 let keep = current(path, sides);
                 if !keep {
                     dropped.extend(sides.images());
+                    cutting.remove(path);
                 }
                 keep
             });
+            drop(cutting);
             release(dropped, cx);
             cx.notify();
+        }
+
+        // A collapsed file paints no frame that could give its cut back.
+        let diff = self.diff.read(cx);
+        let put_away: Vec<String> = self
+            .pictures
+            .shown
+            .iter()
+            .filter(|(path, sides)| sides.cut.is_some() && diff.is_file_collapsed(path))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in put_away {
+            self.set_cut(&path, None, cx);
         }
 
         let diff = self.diff.read(cx);
@@ -329,9 +365,13 @@ impl ReviewApp {
             let _ = this.update(cx, |this, cx| {
                 this.pictures.reading.clear();
                 let shown = Arc::make_mut(&mut this.pictures.shown);
+                let cutting = this.pictures.views.cutting.clone();
                 let replaced: Vec<_> = read
                     .into_iter()
-                    .filter_map(|(path, sides)| shown.insert(path, sides))
+                    .filter_map(|(path, sides)| {
+                        cutting.borrow_mut().remove(&path);
+                        shown.insert(path, sides)
+                    })
                     .flat_map(|sides| sides.images().collect::<Vec<_>>())
                     .collect();
                 release(replaced, cx);
@@ -342,31 +382,18 @@ impl ReviewApp {
         });
     }
 
-    /// Gives one swipe frame the cut its paint asked for, or takes its cut
-    /// away. The cut is made off the UI thread.
-    fn cut_pictures(&mut self, path: &str, plan: CutPlan, cx: &mut Context<Self>) {
-        let key = match plan {
-            CutPlan::Keep => return,
-            CutPlan::Make(key) => key,
-            CutPlan::Drop => {
-                self.pictures.cutting.remove(path);
-                self.set_cut(path, None, cx);
-                return;
-            }
-        };
-        let Some(PictureSides {
-            old: PictureSide::Shown(old),
-            new: PictureSide::Shown(new),
-            ..
-        }) = self.pictures.shown.get(path)
-        else {
+    /// Gives one swipe frame the cut its paint asked for, or with `None`
+    /// takes its cut away. The cut is made off the UI thread.
+    fn cut_pictures(&mut self, path: &str, key: Option<CutKey>, cx: &mut Context<Self>) {
+        let pictures = self.pictures.shown.get(path).and_then(PictureSides::both);
+        let Some((key, (old, new))) = key.zip(pictures) else {
+            self.set_cut(path, None, cx);
             return;
         };
         let (old, new) = (old.image.clone(), new.image.clone());
         let task = cx.spawn({
             let path = path.to_owned();
             async move |this, cx| {
-                let sources = (old.clone(), new.clone());
                 let cut = cx
                     .background_spawn(async move {
                         Cut {
@@ -376,26 +403,18 @@ impl ReviewApp {
                         }
                     })
                     .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.pictures.cutting.remove(&path);
-                    // The file may have been read again while this ran.
-                    let current = this.pictures.shown.get(&path).is_some_and(|sides| {
-                        matches!(
-                            (&sides.old, &sides.new),
-                            (PictureSide::Shown(old), PictureSide::Shown(new))
-                                if (&old.image, &new.image) == (&sources.0, &sources.1)
-                        )
-                    });
-                    this.set_cut(&path, current.then_some(cut), cx);
-                });
+                let _ = this.update(cx, |this, cx| this.set_cut(&path, Some(cut), cx));
             }
         });
-        self.pictures.cutting.insert(path.to_owned(), task);
+        let cutting = &self.pictures.views.cutting;
+        cutting.borrow_mut().insert(path.to_owned(), (key, task));
     }
 
-    /// Replaces a file's cut and frees the textures of the one it held.
+    /// Replaces a file's cut, frees the textures of the one it held and
+    /// drops the cut in flight. A cut whose pictures went stale never gets
+    /// here: whatever replaces a file's pictures forgets its cut in flight.
     fn set_cut(&mut self, path: &str, cut: Option<Cut>, cx: &mut Context<Self>) {
-        self.pictures.views.wanted.borrow_mut().remove(path);
+        self.pictures.views.cutting.borrow_mut().remove(path);
         let changes = |sides: &PictureSides| sides.cut.is_some() || cut.is_some();
         if !self.pictures.shown.get(path).is_some_and(changes) {
             return;
@@ -583,7 +602,7 @@ pub(super) fn render_pictures(
         return pictures;
     }
     // The swipe frame left with its cut still held. Paint is the one place
-    // every way out of the frame passes: the layout, the header button, a
+    // every way to the sides passes: the layout, the header button, a
     // narrow window.
     let (path, views, owner) = (path.to_owned(), views.clone(), owner.clone());
     div()
@@ -623,12 +642,9 @@ pub(super) fn swipe_button(
     owner: &WeakEntity<ReviewApp>,
     layout: DiffMode,
 ) -> Option<Button> {
-    let both = pictures.get(path).is_some_and(|sides| {
-        matches!(
-            (&sides.old, &sides.new),
-            (PictureSide::Shown(_), PictureSide::Shown(_))
-        )
-    });
+    let both = pictures
+        .get(path)
+        .is_some_and(|sides| sides.both().is_some());
     if layout == DiffMode::Unified || !both {
         return None;
     }
@@ -675,7 +691,8 @@ impl SwipeFrame {
         self.views.frames.borrow().get(&self.path).copied()
     }
 
-    /// The layout pixels one picture pixel takes at the fit size.
+    /// The layout pixels one picture pixel takes at the fit size; `None`
+    /// before the frame's first paint.
     fn fit(&self) -> Option<f32> {
         Some(f32::from(self.bounds()?.size.width) / self.width)
     }
@@ -689,7 +706,7 @@ impl SwipeFrame {
 
     /// Zooms around `around`, a window position, or the frame's centre.
     fn zoom(&self, factor: f32, around: Option<Point<Pixels>>, cx: &mut App) {
-        let (Some(bounds), Some(fit)) = (self.bounds(), self.fit()) else {
+        let Some((bounds, fit)) = self.bounds().zip(self.fit()) else {
             return;
         };
         let around = around
@@ -753,6 +770,55 @@ impl SwipeFrame {
             .take_if(|(path, _)| *path == self.path);
         if released.is_some() {
             self.repaint(cx);
+        }
+    }
+
+    /// The listeners an element cannot carry, registered on the window
+    /// while the frame paints.
+    fn listen(&self, hitbox: Hitbox, dragging: bool, window: &mut Window) {
+        // In the capture phase: the Diff's scroll container takes every
+        // wheel event there, whatever the modifiers, before an element's
+        // own listener would see it. A plain wheel is left to it.
+        window.on_mouse_event({
+            let (frame, hitbox) = (self.clone(), hitbox.clone());
+            move |event: &ScrollEvent, phase, window, cx| {
+                if phase.capture()
+                    && event.modifiers.secondary(cx)
+                    && hitbox.should_handle_scroll(window)
+                {
+                    cx.stop_propagation();
+                    let travel = f32::from(event.delta.pixel_delta(window.line_height()).y);
+                    let factor = zoom::STEP.powf(travel / WHEEL_STEP);
+                    frame.zoom(factor, Some(event.position), cx);
+                }
+            }
+        });
+        // Not an element's `on_pinch`: that one needs the frame hovered,
+        // which a key press undoes until the pointer moves again.
+        window.on_mouse_event({
+            let frame = self.clone();
+            move |event: &PinchEvent, phase, window, cx| {
+                if phase.capture() && hitbox.should_handle_scroll(window) {
+                    cx.stop_propagation();
+                    frame.zoom(1. + event.delta, Some(event.position), cx);
+                }
+            }
+        });
+        // An element hears no move once the pointer has left it, and a drag
+        // goes on past the frame's edge.
+        if dragging {
+            let frame = self.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) {
+                    // A release this window never saw leaves the drag behind.
+                    frame.release(cx);
+                } else if frame.drag_to(event.position, cx) {
+                    cx.stop_propagation();
+                }
+            });
         }
     }
 
@@ -837,9 +903,7 @@ fn render_swipe(
     max_height: Pixels,
     cx: &App,
 ) -> Option<AnyElement> {
-    let (PictureSide::Shown(old), PictureSide::Shown(new)) = (&sides.old, &sides.new) else {
-        return None;
-    };
+    let (old, new) = sides.both()?;
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let view = views.get(path);
@@ -867,7 +931,7 @@ fn render_swipe(
     let cut = sides
         .cut
         .as_ref()
-        .filter(|cut| cut.key.region.contains(viewport.in_view(pixels, 0.)));
+        .filter(|cut| cut.key.holds(viewport, pixels));
 
     // One side's picture in the picture box: the frame's size times the
     // zoom, placed so the centre in view sits at the frame's centre.
@@ -903,7 +967,11 @@ fn render_swipe(
             .w(relative(viewport.zoom()))
             .h(relative(viewport.zoom()))
             .children(placed.map(|(image, [left, top, width, height])| {
+                // Filled, not contained: the box and the image share a shape
+                // up to the rounding of the box's edges, and containing
+                // would centre the image by that sliver.
                 img(image.clone())
+                    .object_fit(ObjectFit::Fill)
                     .absolute()
                     .left(relative(left))
                     .top(relative(top))
@@ -1069,19 +1137,22 @@ fn render_swipe(
                     move |bounds, window, cx| {
                         let path = &frame.path;
                         frame.views.frames.borrow_mut().insert(path.clone(), bounds);
-                        let coverage = squares.then(|| {
-                            f32::from(bounds.size.width) / width
-                                * viewport.zoom()
-                                * window.scale_factor()
-                        });
-                        let in_flight = frame.views.wanted.borrow().get(path).copied();
+                        let coverage = frame
+                            .fit()
+                            .filter(|_| squares)
+                            .map(|fit| fit * viewport.zoom() * window.scale_factor());
+                        let in_flight = frame.views.cut_in_flight(path);
                         let max_side = MAX_SIDE as u32;
                         let plan =
                             zoom::plan_cut(viewport, pixels, coverage, max_side, held, in_flight);
                         frame.views.plan_cut(path, &frame.owner, plan, cx);
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     }
                 },
-                |_, _, _, _| {},
+                {
+                    let frame = frame.clone();
+                    move |_, hitbox, window, _| frame.listen(hitbox, drag.is_some(), window)
+                },
             )
             .absolute()
             .inset_0(),
@@ -1094,40 +1165,9 @@ fn render_swipe(
                 frame.press(event.position, view, cx);
             }
         })
-        .on_mouse_move({
-            let frame = frame.clone();
-            move |event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    // A release this window never saw leaves the drag behind.
-                    frame.release(cx);
-                } else if frame.drag_to(event.position, cx) {
-                    cx.stop_propagation();
-                }
-            }
-        })
         .on_mouse_up(MouseButton::Left, frame.releases())
         .on_mouse_up_out(MouseButton::Left, frame.releases())
         .on_mouse_down_out(frame.releases())
-        // A plain wheel is left to the Diff, which scrolls the review.
-        .on_scroll({
-            let frame = frame.clone();
-            move |event: &ScrollEvent, window, cx| {
-                if !event.modifiers.secondary(cx) {
-                    return;
-                }
-                cx.stop_propagation();
-                let travel = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                let factor = zoom::STEP.powf(travel / WHEEL_STEP);
-                frame.zoom(factor, Some(event.position), cx);
-            }
-        })
-        .on_pinch({
-            let frame = frame.clone();
-            move |event: &PinchEvent, _, cx| {
-                cx.stop_propagation();
-                frame.zoom(1. + event.delta, Some(event.position), cx);
-            }
-        })
         .context_menu(move |menu, _, _| {
             ViewAction::ALL.into_iter().fold(menu, |menu, action| {
                 let frame = frame.clone();
