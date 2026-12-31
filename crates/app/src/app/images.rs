@@ -7,10 +7,11 @@
 mod zoom;
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use super::*;
 use gpui_kit::{
-    Bounds, Hitbox, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent,
+    Bounds, Hitbox, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent, MouseEvent,
     MouseMoveEvent, ObjectFit, PinchEvent, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR,
     ScrollEvent, StyledImage as _, SvgRenderer, canvas, img, relative,
 };
@@ -31,6 +32,10 @@ const GRIP: (f32, f32) = (22., 36.);
 
 /// The wheel travel, in layout pixels, that zooms by one step.
 const WHEEL_STEP: f32 = 20.;
+
+/// The frames in view are painted in one draw. One whose last paint lies
+/// this far before the latest has scrolled out of it.
+const OUT_OF_VIEW: Duration = Duration::from_secs(1);
 
 /// Larger files are not decoded: the bytes and their pixels would sit in
 /// memory for one card.
@@ -88,6 +93,13 @@ impl Default for PictureView {
     }
 }
 
+/// Where and when a swipe frame was last painted.
+#[derive(Clone, Copy)]
+struct Painted {
+    bounds: Bounds<Pixels>,
+    at: Instant,
+}
+
 /// By path: the cut asked for, and the task making it.
 type CutsInFlight = HashMap<String, (CutKey, Task<()>)>;
 
@@ -109,7 +121,7 @@ pub(super) struct PictureViews {
     by_path: Arc<HashMap<String, PictureView>>,
     /// Where each swipe frame was last painted. Annotation callbacks get no
     /// layout of their own, and a drag arrives in window coordinates.
-    frames: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    frames: Rc<RefCell<HashMap<String, Painted>>>,
     /// The file whose frame the held button is dragging in, and what.
     /// Without it a text selection crossing a frame would move that frame's
     /// divider.
@@ -328,13 +340,16 @@ impl ReviewApp {
             cx.notify();
         }
 
-        // A collapsed file paints no frame that could give its cut back.
+        // A collapsed file paints no frame that could give its cut back,
+        // nor one that could turn down a cut still on its way.
         let diff = self.diff.read(cx);
+        let views = &self.pictures.views;
         let put_away: Vec<String> = self
             .pictures
             .shown
             .iter()
-            .filter(|(path, sides)| sides.cut.is_some() && diff.is_file_collapsed(path))
+            .filter(|(path, sides)| sides.cut.is_some() || views.cut_in_flight(path).is_some())
+            .filter(|(path, _)| diff.is_file_collapsed(path))
             .map(|(path, _)| path.clone())
             .collect();
         for path in put_away {
@@ -422,9 +437,39 @@ impl ReviewApp {
         let Some(sides) = Arc::make_mut(&mut self.pictures.shown).get_mut(path) else {
             return;
         };
+        let landed = cut.is_some();
         let replaced = std::mem::replace(&mut sides.cut, cut);
         release(replaced.iter().flat_map(Cut::images).collect(), cx);
         cx.notify();
+        if landed {
+            self.drop_unseen_cuts(cx);
+        }
+    }
+
+    /// Gives back the cuts of frames that scrolled out of view, so the
+    /// cuts held stay near what one screen shows however many picture
+    /// files the review scrolls past.
+    fn drop_unseen_cuts(&mut self, cx: &mut Context<Self>) {
+        let frames = self.pictures.views.frames.borrow();
+        let Some(latest) = frames.values().map(|painted| painted.at).max() else {
+            return;
+        };
+        let seen = |path: &String| {
+            frames
+                .get(path)
+                .is_some_and(|painted| latest.duration_since(painted.at) <= OUT_OF_VIEW)
+        };
+        let unseen: Vec<String> = self
+            .pictures
+            .shown
+            .iter()
+            .filter(|(path, sides)| sides.cut.is_some() && !seen(path))
+            .map(|(path, _)| path.clone())
+            .collect();
+        drop(frames);
+        for path in unseen {
+            self.set_cut(&path, None, cx);
+        }
     }
 
     /// One file annotation per expanded picture file. A collapsed file
@@ -688,7 +733,8 @@ struct SwipeFrame {
 impl SwipeFrame {
     /// Where the frame was last painted; `None` before its first paint.
     fn bounds(&self) -> Option<Bounds<Pixels>> {
-        self.views.frames.borrow().get(&self.path).copied()
+        let frames = self.views.frames.borrow();
+        frames.get(&self.path).map(|painted| painted.bounds)
     }
 
     /// The layout pixels one picture pixel takes at the fit size; `None`
@@ -776,33 +822,14 @@ impl SwipeFrame {
     /// The listeners an element cannot carry, registered on the window
     /// while the frame paints.
     fn listen(&self, hitbox: Hitbox, dragging: bool, window: &mut Window) {
-        // In the capture phase: the Diff's scroll container takes every
-        // wheel event there, whatever the modifiers, before an element's
-        // own listener would see it. A plain wheel is left to it.
-        window.on_mouse_event({
-            let (frame, hitbox) = (self.clone(), hitbox.clone());
-            move |event: &ScrollEvent, phase, window, cx| {
-                if phase.capture()
-                    && event.modifiers.secondary(cx)
-                    && hitbox.should_handle_scroll(window)
-                {
-                    cx.stop_propagation();
-                    let travel = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                    let factor = zoom::STEP.powf(travel / WHEEL_STEP);
-                    frame.zoom(factor, Some(event.position), cx);
-                }
-            }
+        // A plain wheel is left to the Diff, which scrolls the review.
+        self.zoom_on(&hitbox, window, |event: &ScrollEvent, window, cx| {
+            let travel = f32::from(event.delta.pixel_delta(window.line_height()).y);
+            (event.modifiers.secondary(cx))
+                .then(|| (zoom::STEP.powf(travel / WHEEL_STEP), event.position))
         });
-        // Not an element's `on_pinch`: that one needs the frame hovered,
-        // which a key press undoes until the pointer moves again.
-        window.on_mouse_event({
-            let frame = self.clone();
-            move |event: &PinchEvent, phase, window, cx| {
-                if phase.capture() && hitbox.should_handle_scroll(window) {
-                    cx.stop_propagation();
-                    frame.zoom(1. + event.delta, Some(event.position), cx);
-                }
-            }
+        self.zoom_on(&hitbox, window, |event: &PinchEvent, _, _| {
+            Some((1. + event.delta, event.position))
         });
         // An element hears no move once the pointer has left it, and a drag
         // goes on past the frame's edge.
@@ -820,6 +847,31 @@ impl SwipeFrame {
                 }
             });
         }
+    }
+
+    /// Zooms on the events over the frame for which `zoom` gives a factor
+    /// and the window position to zoom around.
+    ///
+    /// A window listener in the capture phase, not an element's: the Diff's
+    /// scroll container takes every wheel event in that phase, whatever the
+    /// modifiers, and an element's pinch listener needs the frame hovered,
+    /// which a key press undoes until the pointer moves again.
+    fn zoom_on<E: MouseEvent>(
+        &self,
+        hitbox: &Hitbox,
+        window: &mut Window,
+        zoom: impl Fn(&E, &Window, &App) -> Option<(f32, Point<Pixels>)> + 'static,
+    ) {
+        let (frame, hitbox) = (self.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &E, phase, window, cx| {
+            if !phase.capture() || !hitbox.should_handle_scroll(window) {
+                return;
+            }
+            if let Some((factor, around)) = zoom(event, window, cx) {
+                cx.stop_propagation();
+                frame.zoom(factor, Some(around), cx);
+            }
+        });
     }
 
     /// `release` as the listener of any event.
@@ -1030,7 +1082,8 @@ fn render_swipe(
             Some(Drag::Divider) => swipe.cursor_col_resize(),
             Some(Drag::Pictures { .. }) => swipe.cursor_grabbing(),
             None if !viewport.is_fit() => swipe.cursor_grab(),
-            None => swipe,
+            // Said, not left out: the Diff's own pointer would show through.
+            None => swipe.cursor_default(),
         })
         // Each side is clipped to its share of the frame: drawn whole, the
         // new picture would show through the old one's transparent pixels
@@ -1136,7 +1189,15 @@ fn render_swipe(
                     let held = sides.cut.as_ref().map(|cut| cut.key);
                     move |bounds, window, cx| {
                         let path = &frame.path;
-                        frame.views.frames.borrow_mut().insert(path.clone(), bounds);
+                        let painted = Painted {
+                            bounds,
+                            at: Instant::now(),
+                        };
+                        frame
+                            .views
+                            .frames
+                            .borrow_mut()
+                            .insert(path.clone(), painted);
                         let coverage = frame
                             .fit()
                             .filter(|_| squares)
