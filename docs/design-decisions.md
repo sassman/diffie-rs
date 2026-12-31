@@ -385,12 +385,26 @@ its file header (owner, 2026-12-13). Each picture is scaled down to fit
 its column, never enlarged; a file with one side (added, removed) shows
 that one alone. Assumed: which files are images goes by extension (the
 formats GPUI decodes, SVG included, whose text diff stays below); the
-pictures sit side by side in both split and unified mode; a picture
+pictures sit side by side in split mode; a picture
 taller than 480 px scales down further so one screenshot does not push
 the review off screen; a collapsed file shows none, and its pictures are
 not read until it is expanded; a side that cannot be drawn says why in
 place of the picture (content not available, not decodable, larger than
 64 MB or 16384 px a side, a Git LFS pointer).
+
+Decided: the pictures follow the diff layout (owner, 2026-12-30, issue 46).
+Split shows them side by side. Unified shows a file with both sides as one
+swipe frame: old left of a draggable divider, new right of it, with an
+accent handle so it reads as draggable. There is no mode switch. Assumed:
+the frame takes the card's full width, enlarging the pictures, up to half
+the window's height; pictures of different sizes share the frame of the
+larger of each dimension, anchored top left at one scale; the divider
+starts in the middle, is kept per file for the session only, and a drag
+that leaves the frame stops following the pointer. A file with one side
+keeps the side layout in both modes. Decided (owner, 2026-12-30): in
+split, a file with both pictures has an icon button (tooltip) in its
+header, left of "Reviewed", that swaps that file to the swipe frame and back; the choice is per file,
+for the session, and unified shows no button.
 
 Decided: `/` opens a search bar under the scope bar, seeded from the text
 selection when there is one (owner, 2026-11-12). It searches the scoped
