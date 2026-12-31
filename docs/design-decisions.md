@@ -406,6 +406,29 @@ split, a file with both pictures has an icon button (tooltip) in its
 header, left of "Reviewed", that swaps that file to the swipe frame and back; the choice is per file,
 for the session, and unified shows no button.
 
+Decided (owner, 2026-12-31, issue 49): the swipe frame zooms and moves, so
+a small change in a big picture can be enlarged and still swept with the
+divider. Zoom in, zoom out, reset zoom and reset move sit in a control
+that appears on hover over the frame, and in the frame's context menu;
+Cmd + wheel (Ctrl elsewhere) and a trackpad pinch zoom around the pointer,
+while a plain wheel still scrolls the review. A drag on the picture moves
+it, with a hand for a pointer; zoom and move combine and each has its own
+reset. The divider belongs to the frame: zoom and move neither scale nor
+shift it. Only its line and grip drag it - this reverses the press
+anywhere in the frame that moved the divider there (2026-12-30), a gesture
+that now moves the picture. Past one to one the pixels are drawn as hard
+squares, as icon editors do, not smoothed. Assumed: zoom runs from the fit
+size up to 32 layout pixels per picture pixel; a step is 10% of the
+current zoom; the control's label is the real scale, 100% being one
+picture pixel on one layout pixel; squares begin where a picture pixel
+covers two device pixels, whatever the zoom, so a small sprite the fit
+size already enlarges shows them unzoomed; an SVG and an animated picture
+stay smoothed (an SVG's raster is not the author's pixels, a still cut
+would freeze an animation); both pictures share one zoom and position,
+kept per file for the session; the picture always covers the frame, so
+there is nothing to move at the fit size; no keyboard shortcuts and no
+pixel grid.
+
 Decided: `/` opens a search bar under the scope bar, seeded from the text
 selection when there is one (owner, 2026-11-12). It searches the scoped
 patch - what the view shows - matching smartcase; enter and shift-enter

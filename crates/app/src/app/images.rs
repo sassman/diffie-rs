@@ -4,13 +4,16 @@
 //! `new_blob`), so the pictures follow whatever the scope diffs between
 //! without this module knowing how the scope picked its sides.
 
+mod zoom;
+
 use std::cell::RefCell;
 
 use super::*;
 use gpui_kit::{
-    Bounds, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, RenderImage,
-    SMOOTH_SVG_SCALE_FACTOR, SvgRenderer, canvas, img, relative,
+    Bounds, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, PinchEvent, Point,
+    RenderImage, SMOOTH_SVG_SCALE_FACTOR, ScrollEvent, SvgRenderer, canvas, img, relative,
 };
+use zoom::{CutKey, CutPlan, Viewport};
 
 /// Taller pictures scale down to this, so one screenshot cannot push the
 /// rest of the review off screen.
@@ -18,6 +21,15 @@ const MAX_HEIGHT: f32 = 480.;
 
 /// GPUI's sprite atlas holds no texture with a longer side.
 const MAX_SIDE: i32 = 16384;
+
+/// The divider is caught this far from its line, on either side.
+const DIVIDER_REACH: f32 = 6.;
+
+/// The divider's grip, wider than the line it sits on.
+const GRIP: (f32, f32) = (22., 36.);
+
+/// The wheel travel, in layout pixels, that zooms by one step.
+const WHEEL_STEP: f32 = 20.;
 
 /// Larger files are not decoded: the bytes and their pixels would sit in
 /// memory for one card.
@@ -42,6 +54,9 @@ pub(super) struct PictureStore {
     reading: Vec<Wanted>,
     /// Replacing it drops the read in flight.
     _read: Task<()>,
+    /// The cut each swipe frame is waiting for, by path. Replacing one
+    /// drops the cut in flight.
+    cutting: HashMap<String, Task<()>>,
 }
 
 impl Default for PictureStore {
@@ -51,6 +66,7 @@ impl Default for PictureStore {
             views: PictureViews::default(),
             reading: Vec::new(),
             _read: Task::ready(()),
+            cutting: HashMap::new(),
         }
     }
 }
@@ -61,6 +77,8 @@ struct PictureView {
     split: f32,
     /// This file shows the swipe frame in the split layout too.
     swipe: bool,
+    /// The zoom and position of the swipe frame's pictures.
+    viewport: Viewport,
 }
 
 impl Default for PictureView {
@@ -68,21 +86,37 @@ impl Default for PictureView {
         Self {
             split: 0.5,
             swipe: false,
+            viewport: Viewport::default(),
         }
     }
 }
 
-/// The divider and swipe choice of each picture file, by path. Not tied to the content ids,
-/// so it survives a refresh of the scope.
+/// What the held button drags in a swipe frame.
+#[derive(Clone, Copy)]
+enum Drag {
+    Divider,
+    /// The pictures, from where the pointer and they were at the press.
+    Pictures {
+        from: Point<Pixels>,
+        start: Viewport,
+    },
+}
+
+/// The divider, zoom, position and swipe choice of each picture file, by
+/// path. Not tied to the content ids, so it survives a refresh of the scope.
 #[derive(Clone, Default)]
 pub(super) struct PictureViews {
     by_path: Arc<HashMap<String, PictureView>>,
     /// Where each swipe frame was last painted. Annotation callbacks get no
     /// layout of their own, and a drag arrives in window coordinates.
     frames: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
-    /// The file whose divider the held button is dragging. Without it a
-    /// text selection crossing a frame would move that frame's divider.
-    dragging: Rc<RefCell<Option<String>>>,
+    /// The file whose frame the held button is dragging in, and what.
+    /// Without it a text selection crossing a frame would move that frame's
+    /// divider.
+    dragging: Rc<RefCell<Option<(String, Drag)>>>,
+    /// The cut each frame asked for and has not got yet. Paint decides
+    /// what a frame needs, and must not ask for the same cut every frame.
+    wanted: Rc<RefCell<HashMap<String, CutKey>>>,
 }
 
 impl PictureViews {
@@ -97,6 +131,28 @@ impl PictureViews {
                 .or_default(),
         );
     }
+
+    fn drag(&self, path: &str) -> Option<Drag> {
+        self.dragging
+            .borrow()
+            .as_ref()
+            .filter(|(dragged, _)| dragged == path)
+            .map(|(_, drag)| *drag)
+    }
+
+    /// Passes on what paint found a file's pictures to need. Deferred: the
+    /// owner is out of reach while the window paints.
+    fn plan_cut(&self, path: &str, owner: &WeakEntity<ReviewApp>, plan: CutPlan, cx: &mut App) {
+        match plan {
+            CutPlan::Keep => return,
+            CutPlan::Make(key) => self.wanted.borrow_mut().insert(path.to_owned(), key),
+            CutPlan::Drop => self.wanted.borrow_mut().remove(path),
+        };
+        let (path, owner) = (path.to_owned(), owner.clone());
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |this, cx| this.cut_pictures(&path, plan, cx));
+        });
+    }
 }
 
 #[derive(Clone)]
@@ -106,9 +162,12 @@ pub(super) struct PictureSides {
     new_blob: Option<Oid>,
     old: PictureSide,
     new: PictureSide,
+    /// The pixels in view of the swipe frame, enlarged to squares.
+    cut: Option<Cut>,
 }
 
 impl PictureSides {
+    /// Every texture the file holds, the cut's included.
     fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
         [&self.old, &self.new]
             .into_iter()
@@ -116,6 +175,27 @@ impl PictureSides {
                 PictureSide::Shown(picture) => Some(picture.image.clone()),
                 _ => None,
             })
+            .chain(self.cut.iter().flat_map(Cut::images))
+    }
+}
+
+/// GPUI samples a texture linearly and `img` has no switch for it, so an
+/// enlarged picture is smoothed. The cut is the region in view with every
+/// pixel already a square of texels; drawn near its own size it stays
+/// sharp. Rejected: a quad per visible pixel (too many near the size where
+/// squares begin) and enlarging the whole picture (past the atlas's limit
+/// for a large one).
+#[derive(Clone)]
+struct Cut {
+    key: CutKey,
+    /// `None` where a smaller picture has no pixels in the region.
+    old: Option<Arc<RenderImage>>,
+    new: Option<Arc<RenderImage>>,
+}
+
+impl Cut {
+    fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
+        [&self.old, &self.new].into_iter().flatten().cloned()
     }
 }
 
@@ -136,6 +216,16 @@ struct Picture {
     width: f32,
     height: f32,
     bytes: usize,
+    /// Its pixels are the author's and stand still, so enlarged they may
+    /// show as squares. Not an SVG, whose raster is GPUI's rendering, nor
+    /// an animation, which a still cut would freeze.
+    squares: bool,
+}
+
+impl Picture {
+    fn pixels(&self) -> (u32, u32) {
+        pixel_size(&self.image)
+    }
 }
 
 /// One image file of the patch, as the background read needs it.
@@ -252,6 +342,72 @@ impl ReviewApp {
         });
     }
 
+    /// Gives one swipe frame the cut its paint asked for, or takes its cut
+    /// away. The cut is made off the UI thread.
+    fn cut_pictures(&mut self, path: &str, plan: CutPlan, cx: &mut Context<Self>) {
+        let key = match plan {
+            CutPlan::Keep => return,
+            CutPlan::Make(key) => key,
+            CutPlan::Drop => {
+                self.pictures.cutting.remove(path);
+                self.set_cut(path, None, cx);
+                return;
+            }
+        };
+        let Some(PictureSides {
+            old: PictureSide::Shown(old),
+            new: PictureSide::Shown(new),
+            ..
+        }) = self.pictures.shown.get(path)
+        else {
+            return;
+        };
+        let (old, new) = (old.image.clone(), new.image.clone());
+        let task = cx.spawn({
+            let path = path.to_owned();
+            async move |this, cx| {
+                let sources = (old.clone(), new.clone());
+                let cut = cx
+                    .background_spawn(async move {
+                        Cut {
+                            key,
+                            old: squares(&old, key),
+                            new: squares(&new, key),
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.pictures.cutting.remove(&path);
+                    // The file may have been read again while this ran.
+                    let current = this.pictures.shown.get(&path).is_some_and(|sides| {
+                        matches!(
+                            (&sides.old, &sides.new),
+                            (PictureSide::Shown(old), PictureSide::Shown(new))
+                                if (&old.image, &new.image) == (&sources.0, &sources.1)
+                        )
+                    });
+                    this.set_cut(&path, current.then_some(cut), cx);
+                });
+            }
+        });
+        self.pictures.cutting.insert(path.to_owned(), task);
+    }
+
+    /// Replaces a file's cut and frees the textures of the one it held.
+    fn set_cut(&mut self, path: &str, cut: Option<Cut>, cx: &mut Context<Self>) {
+        self.pictures.views.wanted.borrow_mut().remove(path);
+        let changes = |sides: &PictureSides| sides.cut.is_some() || cut.is_some();
+        if !self.pictures.shown.get(path).is_some_and(changes) {
+            return;
+        }
+        let Some(sides) = Arc::make_mut(&mut self.pictures.shown).get_mut(path) else {
+            return;
+        };
+        let replaced = std::mem::replace(&mut sides.cut, cut);
+        release(replaced.iter().flat_map(Cut::images).collect(), cx);
+        cx.notify();
+    }
+
     /// One file annotation per expanded picture file. A collapsed file
     /// gets none: the Diff draws file annotations under collapsed headers
     /// too, and a collapsed file is one the reviewer put away.
@@ -271,6 +427,19 @@ impl ReviewApp {
             })
             .collect()
     }
+}
+
+/// The size of a decoded picture, in its own pixels.
+fn pixel_size(image: &RenderImage) -> (u32, u32) {
+    let size = image.size(0);
+    (size.width.0 as u32, size.height.0 as u32)
+}
+
+/// One side of a cut: `None` where the picture has no pixels in the region.
+fn squares(image: &RenderImage, key: CutKey) -> Option<Arc<RenderImage>> {
+    let (texels, (width, height)) = zoom::enlarge(image.as_bytes(0)?, pixel_size(image), key)?;
+    let texels = image::RgbaImage::from_raw(width, height, texels)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(texels)])))
 }
 
 /// Frees the textures of pictures that left the store. Deferred: a window
@@ -345,6 +514,7 @@ fn read_pictures(
                 new: side(&file.new, true),
                 old_blob: file.old.clone(),
                 new_blob: file.new.clone(),
+                cut: None,
             };
             (file.path.clone(), sides)
         })
@@ -376,6 +546,7 @@ fn decode(format: ImageFormat, bytes: Vec<u8>, renderer: &SvgRenderer) -> Pictur
         _ => 1.,
     };
     PictureSide::Shown(Picture {
+        squares: format != ImageFormat::Svg && image.frame_count() == 1,
         image,
         width: pixels.width.0 as f32 / scale,
         height: pixels.height.0 as f32 / scale,
@@ -398,16 +569,31 @@ pub(super) fn render_pictures(
     max_height: Pixels,
     cx: &App,
 ) -> AnyElement {
-    if let (PictureSide::Shown(old), PictureSide::Shown(new)) = (&sides.old, &sides.new)
-        && (layout == DiffMode::Unified || views.get(path).swipe)
+    if (layout == DiffMode::Unified || views.get(path).swipe)
+        && let Some(swipe) = render_swipe(path, sides, views, owner, max_height, cx)
     {
-        return render_swipe(path, old, new, views, owner, max_height, cx);
+        return swipe;
     }
     let lone = matches!(
         (&sides.old, &sides.new),
         (PictureSide::Absent, _) | (_, PictureSide::Absent)
     );
-    render_sides(sides, lone, cx)
+    let pictures = render_sides(sides, lone, cx);
+    if sides.cut.is_none() {
+        return pictures;
+    }
+    // The swipe frame left with its cut still held. Paint is the one place
+    // every way out of the frame passes: the layout, the header button, a
+    // narrow window.
+    let (path, views, owner) = (path.to_owned(), views.clone(), owner.clone());
+    div()
+        .w_full()
+        .child(pictures)
+        .child(canvas(
+            move |_, _, cx| views.plan_cut(&path, &owner, CutPlan::Drop, cx),
+            |_, _, _, _| {},
+        ))
+        .into_any_element()
 }
 
 fn render_sides(sides: &PictureSides, lone: bool, cx: &App) -> AnyElement {
@@ -473,77 +659,318 @@ pub(super) fn swipe_button(
     )
 }
 
+/// What the handlers of one swipe frame share.
+#[derive(Clone)]
+struct SwipeFrame {
+    path: String,
+    owner: WeakEntity<ReviewApp>,
+    views: PictureViews,
+    /// The picture box's width, in layout pixels.
+    width: f32,
+}
+
+impl SwipeFrame {
+    /// Where the frame was last painted; `None` before its first paint.
+    fn bounds(&self) -> Option<Bounds<Pixels>> {
+        self.views.frames.borrow().get(&self.path).copied()
+    }
+
+    /// The layout pixels one picture pixel takes at the fit size.
+    fn fit(&self) -> Option<f32> {
+        Some(f32::from(self.bounds()?.size.width) / self.width)
+    }
+
+    fn change(&self, cx: &mut App, change: impl FnOnce(&mut PictureView)) {
+        let _ = self.owner.update(cx, |this, cx| {
+            this.pictures.views.update(&self.path, change);
+            cx.notify();
+        });
+    }
+
+    /// Zooms around `around`, a window position, or the frame's centre.
+    fn zoom(&self, factor: f32, around: Option<Point<Pixels>>, cx: &mut App) {
+        let (Some(bounds), Some(fit)) = (self.bounds(), self.fit()) else {
+            return;
+        };
+        let around = around
+            .and_then(|position| fraction_at(position, bounds))
+            .unwrap_or((0.5, 0.5));
+        let max = Viewport::max_zoom(fit);
+        self.change(cx, |view| {
+            view.viewport = view.viewport.zoomed(factor, around, max);
+        });
+    }
+
+    /// A press on the divider drags the divider; anywhere else it drags
+    /// the pictures, when they are larger than the frame.
+    fn press(&self, position: Point<Pixels>, view: PictureView, cx: &mut App) {
+        let Some(bounds) = self.bounds() else {
+            return;
+        };
+        let drag = if on_divider(position, bounds, view.split) {
+            Drag::Divider
+        } else if !view.viewport.is_fit() {
+            Drag::Pictures {
+                from: position,
+                start: view.viewport,
+            }
+        } else {
+            return;
+        };
+        *self.views.dragging.borrow_mut() = Some((self.path.clone(), drag));
+        self.repaint(cx);
+    }
+
+    /// Follows the pointer with what the press took hold of. `false` when
+    /// this frame is not being dragged in.
+    fn drag_to(&self, position: Point<Pixels>, cx: &mut App) -> bool {
+        let Some((drag, bounds)) = self.views.drag(&self.path).zip(self.bounds()) else {
+            return false;
+        };
+        let Some(at) = fraction_at(position, bounds) else {
+            return false;
+        };
+        match drag {
+            Drag::Divider => self.change(cx, |view| view.split = at.0.clamp(0., 1.)),
+            Drag::Pictures { from, start } => {
+                let Some(from) = fraction_at(from, bounds) else {
+                    return false;
+                };
+                self.change(cx, |view| {
+                    view.viewport = start.moved((at.0 - from.0, at.1 - from.1));
+                });
+            }
+        }
+        true
+    }
+
+    /// Ends this frame's drag, if it has one.
+    fn release(&self, cx: &mut App) {
+        let released = self
+            .views
+            .dragging
+            .borrow_mut()
+            .take_if(|(path, _)| *path == self.path);
+        if released.is_some() {
+            self.repaint(cx);
+        }
+    }
+
+    /// `release` as the listener of any event.
+    fn releases<E>(&self) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+        let frame = self.clone();
+        move |_, _, cx| frame.release(cx)
+    }
+
+    /// The pointer's shape follows the drag, which only a render applies.
+    fn repaint(&self, cx: &mut App) {
+        let _ = self.owner.update(cx, |_, cx| cx.notify());
+    }
+}
+
+/// What the hover control and the context menu of a swipe frame offer.
+#[derive(Clone, Copy)]
+enum ViewAction {
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    ResetMove,
+}
+
+impl ViewAction {
+    const ALL: [Self; 4] = [
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ResetZoom,
+        Self::ResetMove,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::ZoomIn => "Zoom in",
+            Self::ZoomOut => "Zoom out",
+            Self::ResetZoom => "Reset zoom",
+            Self::ResetMove => "Reset move",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        Icon::new(match self {
+            Self::ZoomIn => Lucide::ZoomIn,
+            Self::ZoomOut => Lucide::ZoomOut,
+            Self::ResetZoom => Lucide::Maximize,
+            Self::ResetMove => Lucide::LocateFixed,
+        })
+    }
+
+    /// Whether it would change the view. `max` is the largest zoom, not
+    /// known before the frame's first paint.
+    fn changes(self, view: Viewport, max: Option<f32>) -> bool {
+        match self {
+            Self::ZoomIn => max.is_none_or(|max| view.zoom() < max),
+            Self::ZoomOut | Self::ResetZoom => !view.is_fit(),
+            Self::ResetMove => !view.is_centered(),
+        }
+    }
+
+    fn apply(self, frame: &SwipeFrame, cx: &mut App) {
+        match self {
+            Self::ZoomIn => frame.zoom(zoom::STEP, None, cx),
+            Self::ZoomOut => frame.zoom(1. / zoom::STEP, None, cx),
+            Self::ResetZoom => frame.change(cx, |view| view.viewport = view.viewport.fit()),
+            Self::ResetMove => frame.change(cx, |view| view.viewport = view.viewport.centered()),
+        }
+    }
+}
+
 /// Old on the left of the divider, new on the right, both at one scale.
 /// The frame takes the width the card offers - pictures are enlarged for
 /// it - until it reaches `max_height`. Pictures of different sizes share
-/// the frame that holds the larger of each dimension, anchored top left.
+/// the box that holds the larger of each dimension, anchored top left.
+/// Zoomed, that box outgrows the frame and a drag moves it; the divider
+/// belongs to the frame and stays put. `None` unless both sides are drawn.
 fn render_swipe(
     path: &str,
-    old: &Picture,
-    new: &Picture,
+    sides: &PictureSides,
     views: &PictureViews,
     owner: &WeakEntity<ReviewApp>,
     max_height: Pixels,
     cx: &App,
-) -> AnyElement {
+) -> Option<AnyElement> {
+    let (PictureSide::Shown(old), PictureSide::Shown(new)) = (&sides.old, &sides.new) else {
+        return None;
+    };
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let split = views.get(path).split;
+    let view = views.get(path);
+    let (split, viewport) = (view.split, view.viewport);
     let (width, height) = (old.width.max(new.width), old.height.max(new.height));
     let ratio = width / height;
     let frame_width = f32::from(max_height) * ratio;
-    let layer = |picture: &Picture| {
-        img(picture.image.clone())
-            .absolute()
-            .top_0()
-            .left_0()
-            .w(relative(picture.width / width))
-            .h(relative(picture.height / height))
+    let frame = SwipeFrame {
+        path: path.to_owned(),
+        owner: owner.clone(),
+        views: views.clone(),
+        width,
     };
+    let drag = views.drag(path);
+    let dragging_pictures = matches!(drag, Some(Drag::Pictures { .. }));
+    let max_zoom = frame.fit().map(Viewport::max_zoom);
 
-    // Every drag position goes through here, from the press and from moves
-    // with the button held.
-    let set = {
-        let (path, owner, frames) = (path.to_owned(), owner.clone(), views.frames.clone());
-        Rc::new(move |x: Pixels, cx: &mut App| {
-            let Some(split) = frames
-                .borrow()
-                .get(&path)
-                .and_then(|frame| split_at(x, *frame))
-            else {
-                return;
-            };
-            let _ = owner.update(cx, |this, cx| {
-                this.pictures.views.update(&path, |view| view.split = split);
-                cx.notify();
-            });
-        })
-    };
-    let (on_down, on_move) = (set.clone(), set);
-    let frames = views.frames.clone();
-    let key = path.to_owned();
-    let (grab, held) = (views.dragging.clone(), views.dragging.clone());
-    let (release, release_out, press_out) = (
-        views.dragging.clone(),
-        views.dragging.clone(),
-        views.dragging.clone(),
+    let squares = old.squares && new.squares;
+    let (old_pixels, new_pixels) = (old.pixels(), new.pixels());
+    let pixels = (
+        old_pixels.0.max(new_pixels.0),
+        old_pixels.1.max(new_pixels.1),
     );
-    let (grab_path, held_path) = (path.to_owned(), path.to_owned());
+    // A cut that misses part of the view would leave a hole there.
+    let cut = sides
+        .cut
+        .as_ref()
+        .filter(|cut| cut.key.region.contains(viewport.in_view(pixels, 0.)));
 
-    let frame = div()
+    // One side's picture in the picture box: the frame's size times the
+    // zoom, placed so the centre in view sits at the frame's centre.
+    let origin = viewport.origin();
+    let side = |picture: &Picture, squares: Option<&Arc<RenderImage>>| {
+        // The image and the share of the box it fills.
+        let placed = match cut {
+            None => Some((
+                &picture.image,
+                [0., 0., picture.width / width, picture.height / height],
+            )),
+            Some(cut) => {
+                squares
+                    .zip(cut.key.region.within(picture.pixels()))
+                    .map(|(image, region)| {
+                        let (across, down) = (pixels.0 as f32, pixels.1 as f32);
+                        (
+                            image,
+                            [
+                                region.x as f32 / across,
+                                region.y as f32 / down,
+                                region.width as f32 / across,
+                                region.height as f32 / down,
+                            ],
+                        )
+                    })
+            }
+        };
+        div()
+            .absolute()
+            .left(relative(origin.0))
+            .top(relative(origin.1))
+            .w(relative(viewport.zoom()))
+            .h(relative(viewport.zoom()))
+            .children(placed.map(|(image, [left, top, width, height])| {
+                img(image.clone())
+                    .absolute()
+                    .left(relative(left))
+                    .top(relative(top))
+                    .w(relative(width))
+                    .h(relative(height))
+            }))
+    };
+
+    let group = SharedString::from(format!("swipe-{path}"));
+    let button = |action: ViewAction| {
+        let frame = frame.clone();
+        Button::new(SharedString::from(format!("{}-{path}", action.label())))
+            .ghost()
+            .xsmall()
+            .icon(action.icon())
+            .tooltip(action.label())
+            .disabled(!action.changes(viewport, max_zoom))
+            .on_click(move |_, _, cx| action.apply(&frame, cx))
+    };
+    let control = h_flex()
+        .absolute()
+        .top_1()
+        .right_1()
+        .gap_0p5()
+        .px_0p5()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .text_size(px(11.))
+        .text_color(muted)
+        .invisible()
+        .group_hover(group.clone(), |control| control.visible())
+        // Else a press on a button would take hold of the pictures.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(button(ViewAction::ZoomOut))
+        .children(frame.fit().map(|fit| {
+            div()
+                .min_w(px(36.))
+                .text_center()
+                .child(zoom::scale_label(fit * viewport.zoom()))
+        }))
+        .child(button(ViewAction::ZoomIn))
+        .child(button(ViewAction::ResetZoom))
+        .child(button(ViewAction::ResetMove));
+
+    let swipe = div()
+        .id(group.clone())
+        .group(group)
         .relative()
         .w_full()
         .max_w(px(frame_width))
         .aspect_ratio(ratio)
         .overflow_hidden()
-        .cursor_col_resize()
-        // Each layer is clipped to its side of the divider: drawn whole, the
+        .map(|swipe| match drag {
+            Some(Drag::Divider) => swipe.cursor_col_resize(),
+            Some(Drag::Pictures { .. }) => swipe.cursor_grabbing(),
+            None if !viewport.is_fit() => swipe.cursor_grab(),
+            None => swipe,
+        })
+        // Each side is clipped to its share of the frame: drawn whole, the
         // new picture would show through the old one's transparent pixels
         // and beside a smaller old picture. The content box of a clip is
         // the whole frame again (`1 / share` of the clip), so both pictures
         // keep their place while the clips move.
-        .when(split < 1., |frame| {
-            frame.child(
+        .when(split < 1., |swipe| {
+            swipe.child(
                 div()
                     .absolute()
                     .top_0()
@@ -558,12 +985,12 @@ fn render_swipe(
                             .right_0()
                             .h_full()
                             .w(relative(1. / (1. - split)))
-                            .child(layer(new)),
+                            .child(side(new, cut.and_then(|cut| cut.new.as_ref()))),
                     ),
             )
         })
-        .when(split > 0., |frame| {
-            frame.child(
+        .when(split > 0., |swipe| {
+            swipe.child(
                 div()
                     .absolute()
                     .top_0()
@@ -576,25 +1003,38 @@ fn render_swipe(
                             .relative()
                             .h_full()
                             .w(relative(1. / split))
-                            .child(layer(old)),
+                            .child(side(old, cut.and_then(|cut| cut.old.as_ref()))),
                     ),
             )
         })
-        // The edges keep the line readable on light and dark pictures alike.
+        // The strip is what a press catches: the line alone is too thin to
+        // aim at. While the pictures are dragged it leaves the pointer's
+        // shape to the frame.
         .child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(relative(split))
-                .w(px(4.))
-                .ml(px(-2.))
+                .w(px(2. * DIVIDER_REACH))
+                .ml(px(-DIVIDER_REACH))
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme.foreground)
-                .border_x_1()
-                .border_color(theme.background)
+                .when(!dragging_pictures, |strip| strip.cursor_col_resize())
+                // The edges keep the line readable on light and dark
+                // pictures alike.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(DIVIDER_REACH - 2.))
+                        .w(px(4.))
+                        .bg(theme.foreground)
+                        .border_x_1()
+                        .border_color(theme.background),
+                )
                 // A chunky accent grip with arrows: a bare line reads as a
                 // seam in the picture, not as something to drag.
                 .child(
@@ -603,12 +1043,13 @@ fn render_swipe(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(22.))
-                        .h(px(36.))
+                        .w(px(GRIP.0))
+                        .h(px(GRIP.1))
                         .rounded_md()
                         .bg(theme.primary)
                         .border_2()
                         .border_color(theme.background)
+                        .when(!dragging_pictures, |grip| grip.cursor_col_resize())
                         .child(
                             Icon::new(Lucide::ChevronsLeftRight)
                                 .size_4()
@@ -616,39 +1057,87 @@ fn render_swipe(
                         ),
                 ),
         )
+        .child(control)
+        // Paint is where the frame's size is known: it is recorded for the
+        // handlers, and decides whether the pixels are large enough to be
+        // drawn as squares.
         .child(
             canvas(
-                move |bounds, _, _| {
-                    frames.borrow_mut().insert(key.clone(), bounds);
+                {
+                    let frame = frame.clone();
+                    let held = sides.cut.as_ref().map(|cut| cut.key);
+                    move |bounds, window, cx| {
+                        let path = &frame.path;
+                        frame.views.frames.borrow_mut().insert(path.clone(), bounds);
+                        let coverage = squares.then(|| {
+                            f32::from(bounds.size.width) / width
+                                * viewport.zoom()
+                                * window.scale_factor()
+                        });
+                        let in_flight = frame.views.wanted.borrow().get(path).copied();
+                        let max_side = MAX_SIDE as u32;
+                        let plan =
+                            zoom::plan_cut(viewport, pixels, coverage, max_side, held, in_flight);
+                        frame.views.plan_cut(path, &frame.owner, plan, cx);
+                    }
                 },
                 |_, _, _, _| {},
             )
             .absolute()
             .inset_0(),
         )
-        // Else the Diff underneath starts a text selection from the press.
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-            cx.stop_propagation();
-            *grab.borrow_mut() = Some(grab_path.clone());
-            on_down(event.position.x, cx);
-        })
-        .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-            if event.pressed_button != Some(MouseButton::Left) {
-                // A release this window never saw leaves the drag behind.
-                held.borrow_mut().take_if(|path| *path == held_path);
-            } else if held.borrow().as_deref() == Some(held_path.as_str()) {
+        .on_mouse_down(MouseButton::Left, {
+            let frame = frame.clone();
+            move |event: &MouseDownEvent, _, cx| {
+                // Else the Diff underneath starts a text selection.
                 cx.stop_propagation();
-                on_move(event.position.x, cx);
+                frame.press(event.position, view, cx);
             }
         })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| {
-            release.borrow_mut().take();
+        .on_mouse_move({
+            let frame = frame.clone();
+            move |event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    // A release this window never saw leaves the drag behind.
+                    frame.release(cx);
+                } else if frame.drag_to(event.position, cx) {
+                    cx.stop_propagation();
+                }
+            }
         })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
-            release_out.borrow_mut().take();
+        .on_mouse_up(MouseButton::Left, frame.releases())
+        .on_mouse_up_out(MouseButton::Left, frame.releases())
+        .on_mouse_down_out(frame.releases())
+        // A plain wheel is left to the Diff, which scrolls the review.
+        .on_scroll({
+            let frame = frame.clone();
+            move |event: &ScrollEvent, window, cx| {
+                if !event.modifiers.secondary(cx) {
+                    return;
+                }
+                cx.stop_propagation();
+                let travel = f32::from(event.delta.pixel_delta(window.line_height()).y);
+                let factor = zoom::STEP.powf(travel / WHEEL_STEP);
+                frame.zoom(factor, Some(event.position), cx);
+            }
         })
-        .on_mouse_down_out(move |_, _, _| {
-            press_out.borrow_mut().take();
+        .on_pinch({
+            let frame = frame.clone();
+            move |event: &PinchEvent, _, cx| {
+                cx.stop_propagation();
+                frame.zoom(1. + event.delta, Some(event.position), cx);
+            }
+        })
+        .context_menu(move |menu, _, _| {
+            ViewAction::ALL.into_iter().fold(menu, |menu, action| {
+                let frame = frame.clone();
+                menu.item(
+                    PopupMenuItem::new(action.label())
+                        .icon(action.icon())
+                        .disabled(!action.changes(viewport, max_zoom))
+                        .on_click(move |_, _, cx| action.apply(&frame, cx)),
+                )
+            })
         });
 
     let caption = |label: &str, picture: &Picture| {
@@ -657,30 +1146,46 @@ fn render_swipe(
             .text_color(muted)
             .child(picture_caption(label, picture))
     };
-    v_flex()
-        .w_full()
-        .gap_1()
-        .child(
-            h_flex()
-                .w_full()
-                .max_w(px(frame_width))
-                .justify_between()
-                .gap_3()
-                .child(caption("Before", old))
-                .child(caption("After", new)),
-        )
-        // Wrapped like a side picture: as a direct child of the column the
-        // frame's height follows the pane's width and ignores its width cap.
-        .child(div().w_full().child(frame))
-        .into_any_element()
+    Some(
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                h_flex()
+                    .w_full()
+                    .max_w(px(frame_width))
+                    .justify_between()
+                    .gap_3()
+                    .child(caption("Before", old))
+                    .child(caption("After", new)),
+            )
+            // Wrapped like a side picture: as a direct child of the column the
+            // frame's height follows the pane's width and ignores its width cap.
+            .child(div().w_full().child(swipe))
+            .into_any_element(),
+    )
 }
 
-/// The divider position for a pointer at window `x` over a frame painted at
-/// `frame`: the fraction of the frame left of the pointer, held to the
-/// frame's edges. `None` for a frame without width, which has no fraction.
-fn split_at(x: Pixels, frame: Bounds<Pixels>) -> Option<f32> {
-    let across = f32::from(frame.size.width);
-    (across > 0.).then(|| (f32::from(x - frame.origin.x) / across).clamp(0., 1.))
+/// Where a pointer at window `position` lies in a frame painted at `frame`,
+/// as fractions of it: outside the frame they leave 0 to 1. `None` for a
+/// frame without area, which has no fractions.
+fn fraction_at(position: Point<Pixels>, frame: Bounds<Pixels>) -> Option<(f32, f32)> {
+    let (across, down) = (f32::from(frame.size.width), f32::from(frame.size.height));
+    (across > 0. && down > 0.).then(|| {
+        (
+            f32::from(position.x - frame.origin.x) / across,
+            f32::from(position.y - frame.origin.y) / down,
+        )
+    })
+}
+
+/// Whether a press at window `position` catches the divider of a frame
+/// painted at `frame`: its line with some reach either side, or its grip.
+fn on_divider(position: Point<Pixels>, frame: Bounds<Pixels>, split: f32) -> bool {
+    let line = frame.origin.x + frame.size.width * split;
+    let across = f32::from(position.x - line).abs();
+    let down = f32::from(position.y - frame.center().y).abs();
+    across <= DIVIDER_REACH || (across <= GRIP.0 / 2. && down <= GRIP.1 / 2.)
 }
 
 fn picture_caption(label: &str, picture: &Picture) -> String {
@@ -742,22 +1247,48 @@ mod tests {
     use gpui_kit::{point, size};
     use rstest::rstest;
 
+    fn frame() -> Bounds<Pixels> {
+        Bounds::new(point(px(100.), px(10.)), size(px(400.), px(200.)))
+    }
+
     #[rstest]
-    #[case::left_edge(100., 400., 100., Some(0.))]
-    #[case::right_edge(100., 400., 500., Some(1.))]
-    #[case::middle(100., 400., 300., Some(0.5))]
-    #[case::quarter_of_a_narrow_frame(40., 8., 42., Some(0.25))]
-    #[case::left_of_the_frame(100., 400., 20., Some(0.))]
-    #[case::right_of_the_frame(100., 400., 900., Some(1.))]
-    #[case::frame_without_width(100., 0., 100., None)]
-    fn the_divider_follows_the_pointer_within_the_frame(
-        #[case] origin: f32,
-        #[case] width: f32,
+    #[case::top_left(100., 10., Some((0., 0.)))]
+    #[case::bottom_right(500., 210., Some((1., 1.)))]
+    #[case::inside(200., 160., Some((0.25, 0.75)))]
+    #[case::left_of_the_frame(20., 10., Some((-0.2, 0.)))]
+    #[case::below_the_frame(100., 310., Some((0., 1.5)))]
+    fn a_pointer_is_placed_in_fractions_of_the_frame(
         #[case] x: f32,
-        #[case] split: Option<f32>,
+        #[case] y: f32,
+        #[case] at: Option<(f32, f32)>,
     ) {
-        let frame = Bounds::new(point(px(origin), px(10.)), size(px(width), px(200.)));
-        assert_eq!(split_at(px(x), frame), split);
+        assert_eq!(fraction_at(point(px(x), px(y)), frame()), at);
+    }
+
+    #[rstest]
+    #[case::no_width(0., 200.)]
+    #[case::no_height(400., 0.)]
+    fn a_frame_without_area_has_no_fractions(#[case] width: f32, #[case] height: f32) {
+        let frame = Bounds::new(point(px(100.), px(10.)), size(px(width), px(height)));
+        assert_eq!(fraction_at(point(px(100.), px(10.)), frame), None);
+    }
+
+    /// The divider of `frame()` at a quarter sits at x 200, its grip
+    /// around y 110.
+    #[rstest]
+    #[case::on_the_line(200., 20., true)]
+    #[case::within_reach(206., 200., true)]
+    #[case::past_the_reach(207., 20., false)]
+    #[case::on_the_grip(210., 120., true)]
+    #[case::beside_the_grip(212., 110., false)]
+    #[case::above_the_grip(210., 90., false)]
+    #[case::on_the_picture(350., 110., false)]
+    fn a_press_catches_the_divider_on_its_line_and_grip(
+        #[case] x: f32,
+        #[case] y: f32,
+        #[case] caught: bool,
+    ) {
+        assert_eq!(on_divider(point(px(x), px(y)), frame(), 0.25), caught);
     }
 
     #[test]
