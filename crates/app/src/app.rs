@@ -7898,6 +7898,7 @@ impl Render for ReviewApp {
                         .flex_1()
                         .min_h_0()
                         .w_full()
+                        .child(images::zoom_listener(&self.pictures.views, &owner))
                         .child(self.render_diff(cx))
                         // Right-click on a text selection. The payload is
                         // snapshotted when the menu opens, not read on click:
