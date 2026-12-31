@@ -391,12 +391,12 @@ pub(super) fn render_pictures(
     sides: &PictureSides,
     views: &PictureViews,
     owner: &WeakEntity<ReviewApp>,
-    unified: bool,
+    layout: DiffMode,
     max_height: Pixels,
     cx: &App,
 ) -> AnyElement {
     if let (PictureSide::Shown(old), PictureSide::Shown(new)) = (&sides.old, &sides.new)
-        && (unified || views.get(path).swipe)
+        && (layout == DiffMode::Unified || views.get(path).swipe)
     {
         return render_swipe(path, old, new, views, owner, max_height, cx);
     }
@@ -432,7 +432,7 @@ pub(super) fn swipe_button(
     pictures: &Pictures,
     views: &PictureViews,
     owner: &WeakEntity<ReviewApp>,
-    unified: bool,
+    layout: DiffMode,
 ) -> Option<Button> {
     let both = pictures.get(path).is_some_and(|sides| {
         matches!(
@@ -440,7 +440,7 @@ pub(super) fn swipe_button(
             (PictureSide::Shown(_), PictureSide::Shown(_))
         )
     });
-    if unified || !both {
+    if layout == DiffMode::Unified || !both {
         return None;
     }
     let swiped = views.get(path).swipe;

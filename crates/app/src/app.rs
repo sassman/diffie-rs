@@ -840,7 +840,7 @@ struct Snapshot {
     pictures: Arc<images::Pictures>,
     picture_views: images::PictureViews,
     /// The Diff's layout right now: unified shows pictures as a swipe.
-    unified: bool,
+    layout: DiffMode,
 }
 
 /// A line's resolved threads, behind one gutter-lane marker.
@@ -4071,7 +4071,7 @@ impl ReviewApp {
             forecast_target: self.review.comparison.target.clone().into(),
             pictures: self.pictures.shown.clone(),
             picture_views: self.pictures.views.clone(),
-            unified: self.diff.read(cx).mode() == DiffMode::Unified,
+            layout: self.diff.read(cx).mode(),
         }
     }
 
@@ -6383,7 +6383,7 @@ impl ReviewApp {
                             sides,
                             &snapshot.picture_views,
                             owner,
-                            snapshot.unified,
+                            snapshot.layout,
                             window.viewport_size().height / 2.,
                             cx,
                         ),
@@ -6779,7 +6779,7 @@ impl ReviewApp {
                         &snapshot.pictures,
                         &snapshot.picture_views,
                         &owner,
-                        snapshot.unified,
+                        snapshot.layout,
                     ))
                     // Orphan snippet and definition entries are not
                     // reviewable: no tick.
