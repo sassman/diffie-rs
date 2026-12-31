@@ -49,6 +49,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+rstest = "0.29"
 tempfile = "3"
 
 # `publish = false` hides the binary from dist; it is the one thing released.

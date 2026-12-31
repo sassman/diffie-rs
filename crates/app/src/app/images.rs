@@ -80,6 +80,9 @@ pub(super) struct PictureViews {
     /// Where each swipe frame was last painted. Annotation callbacks get no
     /// layout of their own, and a drag arrives in window coordinates.
     frames: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// The file whose divider the held button is dragging. Without it a
+    /// text selection crossing a frame would move that frame's divider.
+    dragging: Rc<RefCell<Option<String>>>,
 }
 
 impl PictureViews {
@@ -503,14 +506,13 @@ fn render_swipe(
     let set = {
         let (path, owner, frames) = (path.to_owned(), owner.clone(), views.frames.clone());
         Rc::new(move |x: Pixels, cx: &mut App| {
-            let Some(bounds) = frames.borrow().get(&path).copied() else {
+            let Some(split) = frames
+                .borrow()
+                .get(&path)
+                .and_then(|frame| split_at(x, *frame))
+            else {
                 return;
             };
-            let across = f32::from(bounds.size.width);
-            if across <= 0. {
-                return;
-            }
-            let split = (f32::from(x - bounds.origin.x) / across).clamp(0., 1.);
             let _ = owner.update(cx, |this, cx| {
                 this.pictures.views.update(&path, |view| view.split = split);
                 cx.notify();
@@ -520,6 +522,13 @@ fn render_swipe(
     let (on_down, on_move) = (set.clone(), set);
     let frames = views.frames.clone();
     let key = path.to_owned();
+    let (grab, held) = (views.dragging.clone(), views.dragging.clone());
+    let (release, release_out, press_out) = (
+        views.dragging.clone(),
+        views.dragging.clone(),
+        views.dragging.clone(),
+    );
+    let (grab_path, held_path) = (path.to_owned(), path.to_owned());
 
     let frame = div()
         .relative()
@@ -528,10 +537,31 @@ fn render_swipe(
         .aspect_ratio(ratio)
         .overflow_hidden()
         .cursor_col_resize()
-        .child(layer(new))
-        // The old layer is clipped to the divider's left. Its content box
-        // is the whole frame again (`1 / split` of the clip), so both
-        // pictures keep their place while the clip moves.
+        // Each layer is clipped to its side of the divider: drawn whole, the
+        // new picture would show through the old one's transparent pixels
+        // and beside a smaller old picture. The content box of a clip is
+        // the whole frame again (`1 / share` of the clip), so both pictures
+        // keep their place while the clips move.
+        .when(split < 1., |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .w(relative(1. - split))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(relative(1. / (1. - split)))
+                            .child(layer(new)),
+                    ),
+            )
+        })
         .when(split > 0., |frame| {
             frame.child(
                 div()
@@ -599,13 +629,26 @@ fn render_swipe(
         // Else the Diff underneath starts a text selection from the press.
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
+            *grab.borrow_mut() = Some(grab_path.clone());
             on_down(event.position.x, cx);
         })
         .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-            if event.pressed_button == Some(MouseButton::Left) {
+            if event.pressed_button != Some(MouseButton::Left) {
+                // A release this window never saw leaves the drag behind.
+                held.borrow_mut().take_if(|path| *path == held_path);
+            } else if held.borrow().as_deref() == Some(held_path.as_str()) {
                 cx.stop_propagation();
                 on_move(event.position.x, cx);
             }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| {
+            release.borrow_mut().take();
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
+            release_out.borrow_mut().take();
+        })
+        .on_mouse_down_out(move |_, _, _| {
+            press_out.borrow_mut().take();
         });
 
     let caption = |label: &str, picture: &Picture| {
@@ -630,6 +673,14 @@ fn render_swipe(
         // frame's height follows the pane's width and ignores its width cap.
         .child(div().w_full().child(frame))
         .into_any_element()
+}
+
+/// The divider position for a pointer at window `x` over a frame painted at
+/// `frame`: the fraction of the frame left of the pointer, held to the
+/// frame's edges. `None` for a frame without width, which has no fraction.
+fn split_at(x: Pixels, frame: Bounds<Pixels>) -> Option<f32> {
+    let across = f32::from(frame.size.width);
+    (across > 0.).then(|| (f32::from(x - frame.origin.x) / across).clamp(0., 1.))
 }
 
 fn picture_caption(label: &str, picture: &Picture) -> String {
@@ -688,6 +739,26 @@ fn byte_size(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{point, size};
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::left_edge(100., 400., 100., Some(0.))]
+    #[case::right_edge(100., 400., 500., Some(1.))]
+    #[case::middle(100., 400., 300., Some(0.5))]
+    #[case::quarter_of_a_narrow_frame(40., 8., 42., Some(0.25))]
+    #[case::left_of_the_frame(100., 400., 20., Some(0.))]
+    #[case::right_of_the_frame(100., 400., 900., Some(1.))]
+    #[case::frame_without_width(100., 0., 100., None)]
+    fn the_divider_follows_the_pointer_within_the_frame(
+        #[case] origin: f32,
+        #[case] width: f32,
+        #[case] x: f32,
+        #[case] split: Option<f32>,
+    ) {
+        let frame = Bounds::new(point(px(origin), px(10.)), size(px(width), px(200.)));
+        assert_eq!(split_at(px(x), frame), split);
+    }
 
     #[test]
     fn formats_follow_the_extension_whatever_its_case() {
