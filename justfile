@@ -11,8 +11,8 @@ ci-check:
     cargo doc --workspace --no-deps --locked
     cargo test --workspace --locked
 
-# release-plz normally does this in the release PR (release-plz.toml);
-# this is the same step by hand. The tag is what releases, so this only
+# The release PR workflow normally does this (release-plz for the version,
+# git-cliff for the changelog); this is the same step by hand. The tag is what releases, so this only
 # prepares one: review and commit the result, then tag `v<version>` and
 # push the tag.
 # Stage a release: bump the version, curate CHANGELOG.md from the commits.

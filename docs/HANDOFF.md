@@ -281,12 +281,13 @@ Linux packages are listed in `README.md`.
 A release is a tag the owner pushes. `.github/workflows/release-pr.yml`
 (release-plz, `release-plz.toml`) keeps a release PR open: on every push to
 `main` that touches what ships, it bumps the workspace version from the
-conventional commits since the last `v*` tag and adds that version's
-section to `CHANGELOG.md`. The owner merges the PR, tags `v<version>` on
+conventional commits since the last `v*` tag, and the workflow then
+writes that version's section to `CHANGELOG.md` with git-cliff
+(`cliff.toml`) - release-plz leaves out commits that touch no crate file,
+such as a `Cargo.lock` fix. The owner merges the PR, tags `v<version>` on
 `main` and pushes the tag. release-plz never tags or publishes, and reads
 the last release from the git tags (`git_only`), not from crates.io.
-`just release-prepare <version>` does the same step by hand (git-cliff,
-`cliff.toml`, mirrored in `release-plz.toml`). The version in the website's
+`just release-prepare <version>` does the same step by hand. The version in the website's
 hero is stamped from `Cargo.toml` when `pages.yml` deploys. `.github/workflows/release.yml` (dist,
 `dist-workspace.toml`) then builds macOS, Linux and Windows binaries,
 creates the GitHub Release with that version's changelog section, and
