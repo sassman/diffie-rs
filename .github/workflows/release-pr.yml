@@ -34,8 +34,33 @@ jobs:
       # Opens or updates the release PR. It never tags and never
       # publishes: the tag is pushed by hand and release.yml builds from it.
       - uses: release-plz/action@v0.5
+        id: release-plz
         with:
           command: release-pr
           config: release-plz.toml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # release-plz leaves out every commit that touches no file of a crate,
+      # so git-cliff writes the changelog from all commits since the last tag.
+      - uses: taiki-e/install-action@v2
+        if: steps.release-plz.outputs.prs_created == 'true'
+        with:
+          tool: git-cliff
+      - name: Write the changelog into the release PR
+        if: steps.release-plz.outputs.prs_created == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ fromJSON(steps.release-plz.outputs.pr).head_branch }}
+        run: |
+          git fetch origin "$BRANCH"
+          git checkout -B "$BRANCH" FETCH_HEAD
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # From main's file, so a second run cannot add the section twice.
+          git checkout "origin/${{ github.event.repository.default_branch }}" -- CHANGELOG.md
+          git-cliff --unreleased --tag "v$version" --prepend CHANGELOG.md
+          git diff --quiet -- CHANGELOG.md && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Named like a release commit, which cliff.toml keeps out of the changelog.
+          git commit -m "chore: release v$version changelog" -- CHANGELOG.md
+          git push origin "$BRANCH"

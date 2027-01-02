@@ -1,8 +1,7 @@
 # git-cliff configuration: how CHANGELOG.md is rendered from the
-# conventional commits when `just release-prepare <version>` cuts a release
-# by hand. `[changelog]` in release-plz.toml mirrors it for the release PR:
-# change both together. The release workflow lifts the tagged version's
-# section into the GitHub Release.
+# conventional commits, by the release PR workflow and by
+# `just release-prepare <version>` for a release cut by hand. The release
+# workflow lifts the tagged version's section into the GitHub Release.
 
 [changelog]
 header = """
@@ -14,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 """
 body = """
-## [{{ version | trim_start_matches(pat="v") }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+## [{{ version | trim_start_matches(pat="v") }}]{%- if previous.version -%}(https://github.com/sassman/diffie-rs/compare/{{ previous.version }}...{{ version }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
 {% set breaking = commits | filter(attribute="breaking", value=true) -%}
 {% if breaking | length > 0 %}
 ### ⚠ Breaking changes

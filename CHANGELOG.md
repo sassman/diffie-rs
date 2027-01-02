@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.8.1](https://github.com/sassman/diffie-rs/compare/v0.8.0...v0.8.1) - 2027-01-02
 
 
-### Miscellaneous Tasks
+### Bug Fixes
 
-- Update Cargo.lock dependencies
+- Bump zbus and zgvariant past the D-Bus advisories
+
+  RUSTSEC-2026-0752 (zbus, both major lines) and RUSTSEC-2026-0751 (zgvariant) failed the deny check. Lock file only: zbus 5.19.3 and 6.12.0, zgvariant 2.1.0.
 
 
 ## [0.8.0](https://github.com/sassman/diffie-rs/compare/v0.7.0...v0.8.0) - 2027-01-02
