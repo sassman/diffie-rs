@@ -206,6 +206,7 @@
           <h3>Images, before and after</h3>
           <p>A changed picture shows both versions in the diff, side by side or in one
              frame with a divider you drag, not a &ldquo;binary file&rdquo; notice.
+             Zoom in to the pixel, and let a heat map point at what changed.
              PNG, JPEG, SVG, WebP, GIF and more.</p>
         </div>
         <div class="card glass">
@@ -279,11 +280,16 @@
                with its size. Split puts them side by side. Unified puts both in
                one frame: drag the divider across to see what moved. In split, a
                button in the file header does the same for a single file.</p>
+            <p>Not sure where to look? Spot the differences lays a heat map over
+               the picture: unchanged pixels go dark, the biggest changes glow
+               red. Then zoom in, down to single pixels drawn as squares, drag
+               the picture around, and sweep the divider over the detail. Zoom
+               out to give a big picture less of the page.</p>
           </div>
           <div class="show-media">
             <video src="assets/image-diff.mp4" poster="assets/image-diff-poster.jpg"
                    loop muted playsinline preload="none"
-                   aria-label="A changed icon and screenshot: before and after side by side in the split view, then one frame with a divider dragged across in the unified view"></video>
+                   aria-label="A changed screenshot in one frame: a divider dragged across it, a heat map showing where it changed, then zoomed in, moved and zoomed out again"></video>
             <button class="clip-toggle" type="button" aria-label="Pause the clip"></button>
           </div>
         </div>
