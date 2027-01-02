@@ -22,7 +22,7 @@ const MARGIN: f32 = 0.25;
 
 /// The frame's height stops at this share of the window's, which leaves
 /// the file's header and the start of the next file in sight.
-pub(super) const FRAME_HEIGHT: f32 = 0.7;
+pub(super) const FRAME_HEIGHT: f32 = 0.8;
 
 /// A picture that would open narrower than this share of the pane is a
 /// sliver too small to read: it fills the pane's width instead and is

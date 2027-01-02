@@ -416,7 +416,7 @@ for the session, and unified shows no button.
   the pane's right edge under the file header, shown on hover, and in
   the context menu. Cmd/Ctrl + wheel and pinch zoom at the pointer, a
   plain wheel scrolls the review, a drag moves the pictures.
-- The frame opens on the whole picture, within the pane's width and 70%
+- The frame opens on the whole picture, within the pane's width and 80%
   of the window's height. A picture that would open narrower than a
   third of the pane fills the width instead and is cropped.
 - Zooming out goes below the opening size: the frame shrinks.

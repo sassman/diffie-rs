@@ -1539,9 +1539,12 @@ fn render_swipe(
                             pane: measured.get(),
                             share: viewport.frame(),
                         };
-                        // The frame was sized for another pane width.
+                        // The frame was sized for another pane width, or
+                        // the control's label and limits were worked out
+                        // for another frame size.
                         if zoom::frame_width(max_height, ratio, measured.get(), width)
                             != frame_width
+                            || frame.fit() != Some(painted.fit())
                         {
                             let frame = frame.clone();
                             cx.defer(move |cx| frame.repaint(cx));
