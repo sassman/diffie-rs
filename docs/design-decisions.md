@@ -400,11 +400,64 @@ the frame takes the card's full width, enlarging the pictures, up to half
 the window's height; pictures of different sizes share the frame of the
 larger of each dimension, anchored top left at one scale; the divider
 starts in the middle, is kept per file for the session only, and a drag
-that leaves the frame stops following the pointer. A file with one side
+goes on while the pointer is outside the frame, until the button is let go
+(2026-12-31; before, it stopped at the frame's edge). A file with one side
 keeps the side layout in both modes. Decided (owner, 2026-12-30): in
 split, a file with both pictures has an icon button (tooltip) in its
 header, left of "Reviewed", that swaps that file to the swipe frame and back; the choice is per file,
 for the session, and unified shows no button.
+
+**Zoom and move in the swipe frame.** Decided (owner, issue 49,
+2026-12-31 to 2027-01-02):
+
+- The pictures zoom and move; the divider does neither. Only its line
+  and grip drag it (reverses the press anywhere of 2026-12-30).
+- Zoom in, zoom out, reset zoom, reset move: in a control that floats at
+  the pane's right edge under the file header, shown on hover, and in
+  the context menu. Cmd/Ctrl + wheel and pinch zoom at the pointer, a
+  plain wheel scrolls the review, a drag moves the pictures.
+- The frame opens on the whole picture, within the pane's width and 80%
+  of the window's height. A picture that would open narrower than a
+  third of the pane fills the width instead and is cropped.
+- Zooming out goes below the opening size: the frame shrinks.
+- Past one to one, pixels are hard squares, not smoothed.
+- Zoom and move reset when the file leaves the swipe frame.
+- The captions sit on one line: "Before" at the row's left end, "After"
+  at its right end (owner, 2027-01-02).
+
+Assumed:
+
+- Zoom ends at 32 layout pixels per picture pixel, and at a tenth of the
+  opening width or one to one, whichever is smaller. A step is 10%. The
+  label is the real scale.
+- Squares start at two device pixels per picture pixel; never for an SVG
+  or an animation.
+- A wheel or pinch zoom stays with its frame while events follow within
+  300 ms.
+- Both pictures share one zoom and position, per file, for the session.
+- A cropped picture opens on its middle. No shortcuts, no pixel grid.
+
+**Spot the differences.** Decided (owner, 2027-01-01 and 2027-01-02):
+
+- A button shows for a few seconds where the two pictures differ, as a
+  heat map: black in a dark theme, white in a light one where nothing
+  changed, and one red glow that grows with the change, whatever colour
+  the pixel had.
+- Calm: it never blinks.
+- Unified: over the whole frame. Split: on the new picture only.
+- The button sits in the frame's control and context menu, and in the
+  file header for the side by side pictures.
+
+Assumed:
+
+- One fade in, a hold, one fade out: 4.5 s.
+- A pixel's change is its largest channel difference, alpha included;
+  the glow follows its root, so re-encoding noise stays near the field.
+- No halo around changed pixels: zoom in to find a lone one.
+- Over four million pixels the map is coarser, a cell as warm as its
+  largest change. A small picture's map is drawn in hard squares.
+- Pixels invisible on both sides are equal. An animation is compared by
+  its first frame. Equal pictures say "No pixel differs".
 
 Decided: `/` opens a search bar under the scope bar, seeded from the text
 selection when there is one (owner, 2026-11-12). It searches the scoped

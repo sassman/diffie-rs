@@ -46,7 +46,7 @@ agent reads and answers a local file directly.
 - Reviews are TOML files under `.git/review/`, the repository is never touched
 - Load GitHub PRs, publish comments, approve - only on your click
 - Cmd/Ctrl-click a name to jump to its definition
-- A changed image shows before and after, side by side in split or in one frame with a draggable divider in unified
+- A changed image shows before and after, side by side in split or in one frame with a draggable divider in unified; zoom and move in that frame, and a heat map spots where the pixels differ
 - A changed Markdown file opens as a rendered page in place of its diff
 - Keyboard-driven, with search across all commits and a command palette
 - Native Rust/GPUI, macOS, Linux, Windows
