@@ -6,7 +6,11 @@
 pub(super) const STEP: f32 = 1.1;
 
 /// A picture pixel grows no larger than this many layout pixels.
-const MAX_PIXEL: f32 = 32.;
+pub(super) const MAX_PIXEL: f32 = 32.;
+
+/// The frame shrinks no further than to this share of its opening width,
+/// unless one layout pixel per picture pixel is smaller still.
+const MIN_ZOOM: f32 = 0.1;
 
 /// From this many device pixels per picture pixel on, pixels are drawn as
 /// squares. Below it a smoothed picture reads better than uneven blocks.
@@ -16,15 +20,40 @@ const SQUARES_FROM: f32 = 2.;
 /// small move needs no new cut.
 const MARGIN: f32 = 0.25;
 
-/// Zoom steps multiply, so stepping in and out again misses 1 by a rounding
-/// error. Closer than this is the fit size.
+/// The frame's height stops at this share of the window's, which leaves
+/// the file's header and the start of the next file in sight.
+pub(super) const FRAME_HEIGHT: f32 = 0.7;
+
+/// A picture that would open narrower than this share of the pane is a
+/// sliver too small to read: it fills the pane's width instead and is
+/// moved through.
+const SLIVER: f32 = 1. / 3.;
+
+/// The widest a frame gets for pictures of `ratio` (width by height) and
+/// `picture_width`, in a pane of `pane` width under a height cap of
+/// `max_height`: the width at which the whole picture still fits under the
+/// cap, the pane's for a sliver, and never past the largest zoom - a
+/// sprite is not blown up beyond it.
+pub(super) fn frame_width(max_height: f32, ratio: f32, pane: f32, picture_width: f32) -> f32 {
+    let whole = max_height * ratio;
+    let widest = if whole < pane * SLIVER { pane } else { whole };
+    widest.min(picture_width * MAX_PIXEL)
+}
+
+/// Zoom steps multiply, so stepping away and back again misses 1 by a
+/// rounding error. Closer than this, from either side, is the fit size.
 const FIT_SNAP: f32 = 1.001;
 
 /// The zoom and position of a swipe frame's pictures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Viewport {
-    /// 1 is the size that fits the frame; never less.
+    /// 1 is the size the frame opens at, filled by the pictures. Above it
+    /// the pictures grow inside the frame; below it the frame shrinks with
+    /// them, so a picture can be made to take less of the review.
     zoom: f32,
+    /// The share of the picture box's height the frame shows at zoom 1:
+    /// below 1 for pictures taller than the frame's capped height.
+    shown: f32,
     /// The picture point at the frame's centre, as fractions of the picture
     /// box. Fractions, not pixels: they survive a resize of the frame.
     center: (f32, f32),
@@ -34,6 +63,7 @@ impl Default for Viewport {
     fn default() -> Self {
         Self {
             zoom: 1.,
+            shown: 1.,
             center: (0.5, 0.5),
         }
     }
@@ -46,33 +76,77 @@ impl Viewport {
         (MAX_PIXEL / fit).max(1.)
     }
 
+    /// The smallest zoom for the same pictures.
+    pub(super) fn min_zoom(fit: f32) -> f32 {
+        (1. / fit).min(MIN_ZOOM)
+    }
+
+    /// The smallest and the largest zoom.
+    pub(super) fn limits(fit: f32) -> (f32, f32) {
+        (Self::min_zoom(fit), Self::max_zoom(fit))
+    }
+
     pub(super) fn zoom(self) -> f32 {
         self.zoom
     }
 
     pub(super) fn is_fit(self) -> bool {
-        self.zoom <= 1.
+        self.zoom == 1.
+    }
+
+    /// How large the pictures are in sizes of the frame.
+    pub(super) fn scale(self) -> f32 {
+        self.zoom.max(1.)
+    }
+
+    /// The frame's width as a share of the width it opens at.
+    pub(super) fn frame(self) -> f32 {
+        self.zoom.min(1.)
+    }
+
+    /// Whether part of the pictures lies outside the frame.
+    pub(super) fn overflows(self) -> bool {
+        self.zoom > 1. || self.shown < 1.
+    }
+
+    /// For a frame that shows `shown` of the picture box's height at zoom 1.
+    pub(super) fn showing(self, shown: f32) -> Self {
+        Self { shown, ..self }.held()
     }
 
     pub(super) fn is_centered(self) -> bool {
         self.center == Self::default().center
     }
 
-    /// Zoomed by `factor`, keeping the picture point under `around` (a
-    /// frame fraction) where it is.
-    pub(super) fn zoomed(self, factor: f32, around: (f32, f32), max: f32) -> Self {
-        // A frame that grew since can leave the zoom past `max`: zooming in
-        // then holds it, and only zooming out brings it back.
-        let max = if factor > 1. { max.max(self.zoom) } else { max };
-        let zoom = (self.zoom * factor).clamp(1., max.max(1.));
-        let zoom = if zoom < FIT_SNAP { 1. } else { zoom };
+    /// Zoomed by `factor` within `limits`, keeping the picture point under
+    /// `around` (a frame fraction) where it is. A shrinking frame keeps
+    /// its own corner instead: it has no room to follow the pointer.
+    pub(super) fn zoomed(self, factor: f32, around: (f32, f32), limits: (f32, f32)) -> Self {
+        // A frame that grew since can leave the zoom outside the limits:
+        // zooming further out of them then holds it, and only zooming
+        // back brings it in.
+        let (min, max) = match factor > 1. {
+            true => (limits.0, limits.1.max(self.zoom)),
+            false => (limits.0.min(self.zoom), limits.1),
+        };
+        let zoom = (self.zoom * factor).clamp(min.min(1.), max.max(1.));
+        let zoom = match (1. / FIT_SNAP..FIT_SNAP).contains(&zoom) {
+            true => 1.,
+            false => zoom,
+        };
+        let scaled = Self { zoom, ..self };
         let keep = |center: f32, around: f32| {
             let offset = around - 0.5;
-            center + offset / self.zoom - offset / zoom
+            center + offset / self.scale() - offset / scaled.scale()
         };
         Self {
             zoom,
-            center: (keep(self.center.0, around.0), keep(self.center.1, around.1)),
+            center: (
+                keep(self.center.0, around.0),
+                // Scaled by `shown`, as every frame height in box heights.
+                keep(self.center.1, 0.5 + (around.1 - 0.5) * self.shown),
+            ),
+            ..self
         }
         .held()
     }
@@ -92,28 +166,30 @@ impl Viewport {
     pub(super) fn moved(self, by: (f32, f32)) -> Self {
         Self {
             center: (
-                self.center.0 - by.0 / self.zoom,
-                self.center.1 - by.1 / self.zoom,
+                self.center.0 - by.0 / self.scale(),
+                self.center.1 - by.1 * self.shown / self.scale(),
             ),
             ..self
         }
         .held()
     }
 
-    /// The picture box's top left corner, in frame fractions.
+    /// The picture box's top left corner from the frame's centre, in box
+    /// sizes. Not in frame sizes: the frame's height is only known once it
+    /// is painted, and the box would jump on its first frame.
     pub(super) fn origin(self) -> (f32, f32) {
-        (
-            0.5 - self.center.0 * self.zoom,
-            0.5 - self.center.1 * self.zoom,
-        )
+        (-self.center.0, -self.center.1)
     }
 
     /// With the centre pulled back so the pictures cover the frame.
     fn held(self) -> Self {
-        let reach = 0.5 / self.zoom;
-        let hold = |center: f32| center.clamp(reach, 1. - reach);
+        let reach = 0.5 / self.scale();
+        let hold = |center: f32, reach: f32| center.clamp(reach, 1. - reach);
         Self {
-            center: (hold(self.center.0), hold(self.center.1)),
+            center: (
+                hold(self.center.0, reach),
+                hold(self.center.1, reach * self.shown),
+            ),
             ..self
         }
     }
@@ -121,14 +197,14 @@ impl Viewport {
     /// The pixels in view of a picture box of `size`, reaching `margin` of
     /// the view further on each side.
     pub(super) fn in_view(self, size: (u32, u32), margin: f32) -> Region {
-        let reach = (0.5 + margin) / self.zoom;
-        let span = |center: f32, pixels: u32| {
+        let reach = (0.5 + margin) / self.scale();
+        let span = |center: f32, reach: f32, pixels: u32| {
             let start = ((center - reach) * pixels as f32).floor().max(0.) as u32;
             let end = (((center + reach) * pixels as f32).ceil() as u32).min(pixels);
             (start.min(end), end - start.min(end))
         };
-        let (x, width) = span(self.center.0, size.0);
-        let (y, height) = span(self.center.1, size.1);
+        let (x, width) = span(self.center.0, reach, size.0);
+        let (y, height) = span(self.center.1, reach * self.shown, size.1);
         Region {
             x,
             y,
@@ -274,7 +350,11 @@ mod tests {
     const MAX_SIDE: u32 = 16384;
 
     fn view(zoom: f32, center: (f32, f32)) -> Viewport {
-        Viewport { zoom, center }
+        Viewport {
+            zoom,
+            center,
+            shown: 1.,
+        }
     }
 
     fn region(x: u32, y: u32, width: u32, height: u32) -> Region {
@@ -300,21 +380,58 @@ mod tests {
     }
 
     #[rstest]
-    #[case::a_step_in(1., STEP, 8., 1.1)]
-    #[case::held_at_the_bound(7.9, STEP, 8., 8.)]
-    #[case::never_below_fit(1.05, 0.5, 8., 1.)]
-    #[case::in_and_out_again_is_fit(STEP, 1. / STEP, 8., 1.)]
-    #[case::nothing_to_zoom(1., STEP, 1., 1.)]
-    #[case::past_a_bound_that_shrank_zooming_in_holds(8., STEP, 4., 8.)]
-    #[case::past_a_bound_that_shrank_zooming_out_returns(8., 1. / STEP, 4., 4.)]
-    fn zoom_steps_stay_within_fit_and_the_bound(
+    #[case::shrunk_sheet(0.25, 0.1)]
+    #[case::one_to_one(1., 0.1)]
+    #[case::enlarged_sprite(32., 1. / 32.)]
+    fn the_zoom_starts_at_a_tenth_or_at_one_pixel_a_pixel(#[case] fit: f32, #[case] min: f32) {
+        assert_eq!(Viewport::min_zoom(fit), min);
+    }
+
+    #[rstest]
+    #[case::a_step_in(1., STEP, (0.1, 8.), 1.1)]
+    #[case::held_at_the_largest(7.9, STEP, (0.1, 8.), 8.)]
+    #[case::a_step_out_below_fit(1., 0.5, (0.1, 8.), 0.5)]
+    #[case::held_at_the_smallest(0.12, 0.5, (0.1, 8.), 0.1)]
+    #[case::in_and_out_again_is_fit(STEP, 1. / STEP, (0.1, 8.), 1.)]
+    #[case::out_and_in_again_is_fit(1. / STEP, STEP, (0.1, 8.), 1.)]
+    #[case::nothing_to_zoom_in(1., STEP, (0.1, 1.), 1.)]
+    #[case::past_a_bound_that_shrank_zooming_in_holds(8., STEP, (0.1, 4.), 8.)]
+    #[case::past_a_bound_that_shrank_zooming_out_returns(8., 1. / STEP, (0.1, 4.), 4.)]
+    #[case::below_a_bound_that_grew_zooming_out_holds(0.1, 0.5, (0.2, 8.), 0.1)]
+    #[case::below_a_bound_that_grew_zooming_in_returns(0.1, STEP, (0.2, 8.), 0.2)]
+    fn zoom_steps_stay_within_the_limits(
         #[case] from: f32,
         #[case] factor: f32,
-        #[case] max: f32,
+        #[case] limits: (f32, f32),
         #[case] zoom: f32,
     ) {
-        let zoomed = view(from, (0.5, 0.5)).zoomed(factor, (0.5, 0.5), max);
+        let zoomed = view(from, (0.5, 0.5)).zoomed(factor, (0.5, 0.5), limits);
         assert_eq!(zoomed.zoom(), zoom);
+    }
+
+    #[rstest]
+    #[case::shrunk(0.5, 1., 0.5)]
+    #[case::fit(1., 1., 1.)]
+    #[case::enlarged(4., 4., 1.)]
+    fn below_fit_the_frame_shrinks_and_above_it_the_pictures_grow(
+        #[case] zoom: f32,
+        #[case] scale: f32,
+        #[case] frame: f32,
+    ) {
+        let view = view(zoom, (0.5, 0.5));
+        assert_eq!((view.scale(), view.frame()), (scale, frame));
+        assert_eq!(view.is_fit(), zoom == 1.);
+    }
+
+    #[test]
+    fn a_shrunk_frame_stays_filled_whatever_the_pointer_is_over() {
+        let shrunk = view(1., (0.5, 0.5)).zoomed(0.5, (0.9, 0.1), (0.1, 8.));
+        assert!(shrunk.is_centered() && !shrunk.overflows());
+        assert_eq!(shrunk.moved((0.3, 0.3)), shrunk);
+        assert_eq!(
+            shrunk.in_view((100, 50), 0.),
+            view(1., (0.5, 0.5)).in_view((100, 50), 0.)
+        );
     }
 
     #[rstest]
@@ -323,7 +440,7 @@ mod tests {
     #[case::corner((0.9, 0.1))]
     fn zooming_keeps_the_point_under_the_pointer(#[case] around: (f32, f32)) {
         let before = view(2., (0.5, 0.5));
-        let after = before.zoomed(2., around, 32.);
+        let after = before.zoomed(2., around, (0.1, 32.));
         // The picture point under a frame fraction.
         let under = |view: Viewport| {
             (
@@ -352,7 +469,7 @@ mod tests {
     fn zooming_out_pulls_the_pictures_back_over_the_frame() {
         let corner = view(4., (0.125, 0.875));
         assert!(close(
-            corner.zoomed(0.5, (0.5, 0.5), 32.).center,
+            corner.zoomed(0.5, (0.5, 0.5), (0.1, 32.)).center,
             (0.25, 0.75)
         ));
         assert!(corner.fit().is_centered());
@@ -367,15 +484,43 @@ mod tests {
     }
 
     #[rstest]
-    #[case::fit(1., (0.5, 0.5), (0., 0.))]
-    #[case::centred(2., (0.5, 0.5), (-0.5, -0.5))]
-    #[case::top_left(2., (0.25, 0.25), (0., 0.))]
-    fn the_picture_box_is_placed_from_the_centre(
-        #[case] zoom: f32,
-        #[case] center: (f32, f32),
-        #[case] origin: (f32, f32),
+    #[case::wide_sheet_takes_what_the_pane_gives(2., 1024., 1400.)]
+    #[case::portrait_opens_whole_under_the_cap(0.75, 1024., 525.)]
+    #[case::long_page_fills_the_pane(0.1, 1024., 1200.)]
+    #[case::sprite_stops_at_the_largest_zoom(1., 16., 512.)]
+    #[case::sprite_strip_stops_there_too(0.1, 8., 256.)]
+    fn the_frame_opens_on_the_whole_picture_unless_it_is_a_sliver(
+        #[case] ratio: f32,
+        #[case] picture_width: f32,
+        #[case] widest: f32,
     ) {
-        assert!(close(view(zoom, center).origin(), origin));
+        assert_eq!(frame_width(700., ratio, 1200., picture_width), widest);
+    }
+
+    #[rstest]
+    #[case::follows_the_pointer((0., -1.), (0.5, 0.75))]
+    #[case::stops_at_the_bottom_edge((0., -3.), (0.5, 0.875))]
+    #[case::no_move_across_at_full_width((0.5, 0.), (0.5, 0.5))]
+    fn a_picture_taller_than_the_frame_moves_at_zoom_1(
+        #[case] by: (f32, f32),
+        #[case] center: (f32, f32),
+    ) {
+        let tall = Viewport::default().showing(0.25);
+        assert!(tall.overflows() && tall.is_fit());
+        assert!(close(tall.moved(by).center, center));
+    }
+
+    #[test]
+    fn a_taller_frame_pulls_the_pictures_back_over_it() {
+        let bottom = Viewport::default().showing(0.25).moved((0., -3.));
+        assert!(close(bottom.showing(0.5).center, (0.5, 0.75)));
+        assert!(!bottom.showing(1.).overflows());
+    }
+
+    #[test]
+    fn a_capped_frame_sees_its_share_of_the_rows() {
+        let tall = Viewport::default().showing(0.25);
+        assert_eq!(tall.in_view((100, 40), 0.), region(0, 15, 100, 10));
     }
 
     #[rstest]
@@ -428,6 +573,7 @@ mod tests {
     const SEEN: Viewport = Viewport {
         zoom: 2.,
         center: (0.5, 0.5),
+        shown: 1.,
     };
 
     fn key(region: Region, block: u32) -> CutKey {

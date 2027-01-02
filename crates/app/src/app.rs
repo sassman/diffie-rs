@@ -6384,7 +6384,7 @@ impl ReviewApp {
                             &snapshot.picture_views,
                             owner,
                             snapshot.layout,
-                            window.viewport_size().height / 2.,
+                            window.viewport_size(),
                             cx,
                         ),
                         None => div().into_any_element(),
@@ -6774,6 +6774,13 @@ impl ReviewApp {
                                 }),
                         )
                     })
+                    .children(images::spot_button(
+                        &path,
+                        &snapshot.pictures,
+                        &snapshot.picture_views,
+                        &owner,
+                        snapshot.layout,
+                    ))
                     .children(images::swipe_button(
                         &path,
                         &snapshot.pictures,

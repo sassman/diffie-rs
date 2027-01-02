@@ -4,9 +4,10 @@
 //! `new_blob`), so the pictures follow whatever the scope diffs between
 //! without this module knowing how the scope picked its sides.
 
+mod spot;
 mod zoom;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -15,7 +16,7 @@ use gpui_kit::{
     MouseEvent, MouseMoveEvent, ObjectFit, PinchEvent, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR,
     ScrollEvent, StyledImage as _, SvgRenderer, canvas, img, relative,
 };
-use zoom::{CutKey, CutPlan, Viewport};
+use zoom::{CutKey, CutPlan, Region, Viewport};
 
 /// Taller pictures scale down to this, so one screenshot cannot push the
 /// rest of the review off screen.
@@ -41,6 +42,28 @@ const OUT_OF_VIEW: Duration = Duration::from_secs(1);
 /// memory for one card.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
+/// The map of the differences stays this long, fades included: long enough
+/// to find the place, short enough to wait out.
+const SPOT_SHOWN: Duration = Duration::from_millis(4500);
+
+/// The share of that time the map takes to fade in, and again to fade out.
+/// Faded, never blinked: a flashing field is hard on the eyes.
+const SPOT_FADE: f32 = 0.15;
+
+/// The most pixels a differences map holds; a larger picture gets a
+/// coarser one.
+const SPOT_PIXELS: usize = 4 << 20;
+
+/// A smaller map's pixels are repeated as squares up to about this many
+/// along its longer side: stretched over an enlarged sprite as it is, it
+/// would be smoothed into a blur beside the sprite's hard squares.
+const SPOT_SHARP: u32 = 1024;
+
+/// A wheel or pinch zoom goes on with the frame it began on while its
+/// events come closer together than this: zooming out shrinks the frame
+/// away from under the pointer.
+const ZOOM_HOLD: Duration = Duration::from_millis(300);
+
 /// What a Git LFS pointer file starts with.
 const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
 
@@ -60,6 +83,10 @@ pub(super) struct PictureStore {
     reading: Vec<Wanted>,
     /// Replacing it drops the read in flight.
     _read: Task<()>,
+    /// The spots on show, by path. Replacing one starts it over.
+    spotting: HashMap<String, Task<()>>,
+    /// Spots asked for so far: each gets its own fade.
+    spots: u32,
 }
 
 impl Default for PictureStore {
@@ -69,8 +96,22 @@ impl Default for PictureStore {
             views: PictureViews::default(),
             reading: Vec::new(),
             _read: Task::ready(()),
+            spotting: HashMap::new(),
+            spots: 0,
         }
     }
+}
+
+/// Where a spot of the differences stands.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Spot {
+    #[default]
+    Off,
+    /// On show; the number tells one spot from the next.
+    Lit(u32),
+    /// Asked for, and no pixel differs. Said, or the button would seem
+    /// broken.
+    Same,
 }
 
 #[derive(Clone, Copy)]
@@ -81,6 +122,7 @@ struct PictureView {
     swipe: bool,
     /// The zoom and position of the swipe frame's pictures.
     viewport: Viewport,
+    spot: Spot,
 }
 
 impl Default for PictureView {
@@ -89,6 +131,7 @@ impl Default for PictureView {
             split: 0.5,
             swipe: false,
             viewport: Viewport::default(),
+            spot: Spot::Off,
         }
     }
 }
@@ -102,12 +145,17 @@ struct Painted {
     hitbox: Hitbox,
     /// The picture box's width, in layout pixels.
     width: f32,
+    /// The width the pane offers the frame.
+    pane: f32,
+    /// The frame's width as a share of the width it opens at.
+    share: f32,
 }
 
 impl Painted {
-    /// The layout pixels one picture pixel takes at the fit size.
+    /// The layout pixels one picture pixel takes at the fit size, which
+    /// is the size of the frame as it opens, not as it was shrunk since.
     fn fit(&self) -> f32 {
-        f32::from(self.bounds.size.width) / self.width
+        f32::from(self.bounds.size.width) / self.width / self.share
     }
 }
 
@@ -141,6 +189,8 @@ pub(super) struct PictureViews {
     /// making it. Paint decides what a frame needs, and must not ask for
     /// the same cut every frame; removing an entry drops its cut in flight.
     cutting: Rc<RefCell<CutsInFlight>>,
+    /// The file the wheel or pinch last zoomed, and when.
+    zooming: Rc<RefCell<Option<(String, Instant)>>>,
 }
 
 impl PictureViews {
@@ -184,10 +234,10 @@ impl PictureViews {
         let around = around
             .and_then(|position| fraction_at(position, painted.bounds))
             .unwrap_or((0.5, 0.5));
-        let max = Viewport::max_zoom(painted.fit());
+        let limits = Viewport::limits(painted.fit());
         let _ = owner.update(cx, |this, cx| {
             this.pictures.views.update(path, |view| {
-                view.viewport = view.viewport.zoomed(factor, around, max);
+                view.viewport = view.viewport.zoomed(factor, around, limits);
             });
             cx.notify();
         });
@@ -206,18 +256,25 @@ impl PictureViews {
             if !phase.capture() {
                 return;
             }
-            let under_pointer =
-                |(_, painted): &(&String, &Painted)| painted.hitbox.should_handle_scroll(window);
-            let Some(path) = (views.frames.borrow().iter())
-                .find(under_pointer)
-                .map(|(path, _)| path.clone())
-            else {
+            let Some((factor, around)) = zoom(event, window, cx) else {
                 return;
             };
-            if let Some((factor, around)) = zoom(event, window, cx) {
-                cx.stop_propagation();
-                views.zoom(&path, &owner, factor, Some(around), cx);
-            }
+            let now = Instant::now();
+            let held = (views.zooming.borrow().as_ref())
+                .filter(|(_, at)| now.duration_since(*at) < ZOOM_HOLD)
+                .map(|(path, _)| path.clone());
+            let under_pointer =
+                |(_, painted): &(&String, &Painted)| painted.hitbox.should_handle_scroll(window);
+            let Some(path) = held.or_else(|| {
+                (views.frames.borrow().iter())
+                    .find(under_pointer)
+                    .map(|(path, _)| path.clone())
+            }) else {
+                return;
+            };
+            cx.stop_propagation();
+            *views.zooming.borrow_mut() = Some((path.clone(), now));
+            views.zoom(&path, &owner, factor, Some(around), cx);
         });
     }
 
@@ -256,6 +313,8 @@ pub(super) struct PictureSides {
     new: PictureSide,
     /// The pixels in view of the swipe frame, enlarged to squares.
     cut: Option<Cut>,
+    /// The map of where the pictures differ, held while a spot shows.
+    spot: Option<Arc<RenderImage>>,
 }
 
 impl PictureSides {
@@ -276,6 +335,16 @@ impl PictureSides {
                 _ => None,
             })
             .chain(self.cut.iter().flat_map(Cut::images))
+            .chain(self.spot.clone())
+    }
+
+    /// The map to lay over the pictures right now, under its fade.
+    fn lit(&self, view: PictureView) -> Option<(Arc<RenderImage>, ElementId)> {
+        let Spot::Lit(spot) = view.spot else {
+            return None;
+        };
+        let id = SharedString::from(format!("spot-fade-{spot}"));
+        Some((self.spot.clone()?, ElementId::from(id)))
     }
 }
 
@@ -512,6 +581,80 @@ impl ReviewApp {
         }
     }
 
+    /// Shows the map of where a file's two pictures differ for a while,
+    /// then takes it away again. The map is made off the UI thread.
+    pub(super) fn spot_differences(&mut self, path: &str, cx: &mut Context<Self>) {
+        let pictures = self.pictures.shown.get(path).and_then(PictureSides::both);
+        let Some((old, new)) = pictures.map(|(old, new)| (old.image.clone(), new.image.clone()))
+        else {
+            return;
+        };
+        self.pictures.spots += 1;
+        let spot = self.pictures.spots;
+        let dark = cx.theme().is_dark();
+        let task = cx.spawn({
+            let path = path.to_owned();
+            async move |this, cx| {
+                let compared = (old.clone(), new.clone());
+                let mask = cx
+                    .background_spawn(async move { differences(&compared.0, &compared.1, dark) })
+                    .await;
+                let show = |spot: Spot, cx: &mut gpui_kit::AsyncApp| {
+                    this.update(cx, |this, cx| {
+                        this.pictures.views.update(&path, |view| view.spot = spot);
+                        cx.notify();
+                    })
+                };
+                let placed = this.update(cx, |this, cx| {
+                    // The pictures may have been replaced while the mask
+                    // was made; it is theirs no more.
+                    let still = this
+                        .pictures
+                        .shown
+                        .get(&path)
+                        .and_then(PictureSides::both)
+                        .is_some_and(|(now_old, now_new)| {
+                            Arc::ptr_eq(&now_old.image, &old) && Arc::ptr_eq(&now_new.image, &new)
+                        });
+                    let mask = mask.filter(|_| still);
+                    let found = mask.as_ref().map(|(_, found)| *found);
+                    this.set_spot(&path, mask.map(|(mask, _)| mask), cx);
+                    found
+                });
+                let shown = match placed {
+                    Ok(Some(true)) => Spot::Lit(spot),
+                    Ok(Some(false)) => Spot::Same,
+                    _ => return,
+                };
+                if show(shown, cx).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(SPOT_SHOWN).await;
+                let _ = show(Spot::Off, cx);
+                let _ = this.update(cx, |this, cx| {
+                    this.set_spot(&path, None, cx);
+                    this.pictures.spotting.remove(&path);
+                });
+            }
+        });
+        self.pictures.spotting.insert(path.to_owned(), task);
+    }
+
+    /// Replaces a file's differences mask and frees the texture of the one
+    /// it held.
+    fn set_spot(&mut self, path: &str, mask: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        let changes = |sides: &PictureSides| sides.spot.is_some() || mask.is_some();
+        if !self.pictures.shown.get(path).is_some_and(changes) {
+            return;
+        }
+        let Some(sides) = Arc::make_mut(&mut self.pictures.shown).get_mut(path) else {
+            return;
+        };
+        let replaced = std::mem::replace(&mut sides.spot, mask);
+        release(replaced.into_iter().collect(), cx);
+        cx.notify();
+    }
+
     /// Gives back the cuts of frames that scrolled out of view, so the
     /// cuts held stay near what one screen shows however many picture
     /// files the review scrolls past.
@@ -570,6 +713,39 @@ fn squares(image: &RenderImage, key: CutKey) -> Option<Arc<RenderImage>> {
     let (texels, (width, height)) = zoom::enlarge(image.as_bytes(0)?, pixel_size(image), key)?;
     let texels = image::RgbaImage::from_raw(width, height, texels)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(texels)])))
+}
+
+/// The map of where two pictures differ, and whether they do at all.
+/// `None` for pictures whose pixels cannot be read.
+fn differences(
+    old: &RenderImage,
+    new: &RenderImage,
+    dark: bool,
+) -> Option<(Arc<RenderImage>, bool)> {
+    let mask = spot::mask(
+        old.as_bytes(0)?,
+        pixel_size(old),
+        new.as_bytes(0)?,
+        pixel_size(new),
+        SPOT_PIXELS,
+        dark,
+    )?;
+    let whole = CutKey {
+        region: Region {
+            x: 0,
+            y: 0,
+            width: mask.size.0,
+            height: mask.size.1,
+        },
+        block: (SPOT_SHARP / mask.size.0.max(mask.size.1)).max(1),
+    };
+    let (texels, size) = match whole.block {
+        1 => (mask.texels, mask.size),
+        _ => zoom::enlarge(&mask.texels, mask.size, whole)?,
+    };
+    let texels = image::RgbaImage::from_raw(size.0, size.1, texels)?;
+    let mask_image = RenderImage::new(vec![image::Frame::new(texels)]);
+    Some((Arc::new(mask_image), mask.found))
 }
 
 /// Frees the textures of pictures that left the store. Deferred: a window
@@ -645,6 +821,7 @@ fn read_pictures(
                 old_blob: file.old.clone(),
                 new_blob: file.new.clone(),
                 cut: None,
+                spot: None,
             };
             (file.path.clone(), sides)
         })
@@ -696,11 +873,11 @@ pub(super) fn render_pictures(
     views: &PictureViews,
     owner: &WeakEntity<ReviewApp>,
     layout: DiffMode,
-    max_height: Pixels,
+    window_size: gpui_kit::Size<Pixels>,
     cx: &App,
 ) -> AnyElement {
     if (layout == DiffMode::Unified || views.get(path).swipe)
-        && let Some(swipe) = render_swipe(path, sides, views, owner, max_height, cx)
+        && let Some(swipe) = render_swipe(path, sides, views, owner, window_size, cx)
     {
         return swipe;
     }
@@ -708,37 +885,108 @@ pub(super) fn render_pictures(
         (&sides.old, &sides.new),
         (PictureSide::Absent, _) | (_, PictureSide::Absent)
     );
-    let pictures = render_sides(sides, lone, cx);
-    if sides.cut.is_none() {
+    let view = views.get(path);
+    let pictures = render_sides(sides, lone, view, cx);
+    let (cut, placed) = (sides.cut.is_some(), view.viewport != Viewport::default());
+    if !cut && !placed {
         return pictures;
     }
-    // The swipe frame left with its cut still held. Paint is the one place
-    // every way to the sides passes: the layout, the header button, a
-    // narrow window.
+    // The swipe frame left with its cut still held, or zoomed and moved:
+    // both end with it, so the frame opens whole when it comes back. Paint
+    // is the one place every way to the sides passes: the layout, the
+    // header button, a narrow window.
     let (path, views, owner) = (path.to_owned(), views.clone(), owner.clone());
     div()
         .w_full()
         .child(pictures)
         .child(canvas(
-            move |_, _, cx| views.plan_cut(&path, &owner, CutPlan::Drop, cx),
+            move |_, _, cx| {
+                if cut {
+                    views.plan_cut(&path, &owner, CutPlan::Drop, cx);
+                }
+                if placed {
+                    cx.defer(move |cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            this.pictures
+                                .views
+                                .update(&path, |view| view.viewport = Viewport::default());
+                            cx.notify();
+                        });
+                    });
+                }
+            },
             |_, _, _, _| {},
         ))
         .into_any_element()
 }
 
-fn render_sides(sides: &PictureSides, lone: bool, cx: &App) -> AnyElement {
+fn render_sides(sides: &PictureSides, lone: bool, view: PictureView, cx: &App) -> AnyElement {
     let (before, after) = if lone {
         ("Removed", "Added")
     } else {
         ("Before", "After")
     };
+    // The spot shows on the new picture alone: the old one stays as the
+    // reference to compare with. The map covers the box that holds both
+    // pictures, so on a smaller new picture it reaches past the frame.
+    let spot = sides.both().map(|(old, new)| SideSpot {
+        mask: sides.lit(view),
+        reach: (
+            old.width.max(new.width) / new.width,
+            old.height.max(new.height) / new.height,
+        ),
+        same: view.spot == Spot::Same,
+    });
     h_flex()
         .w_full()
         .items_start()
         .gap_3()
-        .children(render_side(before, &sides.old, cx))
-        .children(render_side(after, &sides.new, cx))
+        .children(render_side(before, &sides.old, None, cx))
+        .children(render_side(after, &sides.new, spot, cx))
         .into_any_element()
+}
+
+/// What a spot of the differences adds to the new side.
+struct SideSpot {
+    mask: Option<(Arc<RenderImage>, ElementId)>,
+    /// The map's size in sizes of the picture it lies over.
+    reach: (f32, f32),
+    same: bool,
+}
+
+/// What a spot says when there is nothing to show.
+const SAME: &str = "No pixel differs";
+
+/// The file header's button that shows where the two pictures differ, for
+/// the sides layout - the swipe frame has it in its own control. Icon-only,
+/// so it carries a tooltip.
+pub(super) fn spot_button(
+    path: &str,
+    pictures: &Pictures,
+    views: &PictureViews,
+    owner: &WeakEntity<ReviewApp>,
+    layout: DiffMode,
+) -> Option<Button> {
+    let both = pictures
+        .get(path)
+        .is_some_and(|sides| sides.both().is_some());
+    if layout == DiffMode::Unified || views.get(path).swipe || !both {
+        return None;
+    }
+    let path = path.to_owned();
+    let owner = owner.clone();
+    Some(
+        Button::new(SharedString::from(format!("spot-{path}")))
+            .outline()
+            .xsmall()
+            .w(px(24.))
+            .h(px(18.))
+            .icon(ViewAction::Spot.icon())
+            .tooltip(ViewAction::Spot.label())
+            .on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |this, cx| this.spot_differences(&path, cx));
+            }),
+    )
 }
 
 /// The file header's button that swaps one file between the sides and the
@@ -826,7 +1074,7 @@ impl SwipeFrame {
         };
         let drag = if on_divider(position, bounds, view.split) {
             Drag::Divider
-        } else if !view.viewport.is_fit() {
+        } else if view.viewport.overflows() {
             Drag::Pictures {
                 from: position,
                 start: view.viewport,
@@ -915,14 +1163,17 @@ enum ViewAction {
     ZoomOut,
     ResetZoom,
     ResetMove,
+    /// Show the map of where the two pictures differ.
+    Spot,
 }
 
 impl ViewAction {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ResetZoom,
         Self::ResetMove,
+        Self::Spot,
     ];
 
     fn label(self) -> &'static str {
@@ -931,6 +1182,7 @@ impl ViewAction {
             Self::ZoomOut => "Zoom out",
             Self::ResetZoom => "Reset zoom",
             Self::ResetMove => "Reset move",
+            Self::Spot => "Spot the differences",
         }
     }
 
@@ -940,16 +1192,19 @@ impl ViewAction {
             Self::ZoomOut => Lucide::ZoomOut,
             Self::ResetZoom => Lucide::Maximize,
             Self::ResetMove => Lucide::LocateFixed,
+            Self::Spot => Lucide::ScanSearch,
         })
     }
 
-    /// Whether it would change the view. `max` is the largest zoom, not
-    /// known before the frame's first paint.
-    fn changes(self, view: Viewport, max: Option<f32>) -> bool {
+    /// Whether it would change the view. `limits` are the smallest and the
+    /// largest zoom, not known before the frame's first paint.
+    fn changes(self, view: Viewport, limits: Option<(f32, f32)>) -> bool {
         match self {
-            Self::ZoomIn => max.is_none_or(|max| view.zoom() < max),
-            Self::ZoomOut | Self::ResetZoom => !view.is_fit(),
+            Self::ZoomIn => limits.is_none_or(|(_, max)| view.zoom() < max),
+            Self::ZoomOut => limits.is_none_or(|(min, _)| view.zoom() > min),
+            Self::ResetZoom => !view.is_fit(),
             Self::ResetMove => !view.is_centered(),
+            Self::Spot => true,
         }
     }
 
@@ -959,6 +1214,11 @@ impl ViewAction {
             Self::ZoomOut => frame.zoom(1. / zoom::STEP, cx),
             Self::ResetZoom => frame.change(cx, |view| view.viewport = view.viewport.fit()),
             Self::ResetMove => frame.change(cx, |view| view.viewport = view.viewport.centered()),
+            Self::Spot => {
+                let _ = frame
+                    .owner
+                    .update(cx, |this, cx| this.spot_differences(&frame.path, cx));
+            }
         }
     }
 }
@@ -995,8 +1255,8 @@ pub(super) fn zoom_listener(
 }
 
 /// Old on the left of the divider, new on the right, both at one scale.
-/// The frame takes the width the card offers - pictures are enlarged for
-/// it - until it reaches `max_height`. Pictures of different sizes share
+/// The frame opens on the whole picture, as large as the pane's width and
+/// `zoom::frame_width` allow. Pictures of different sizes share
 /// the box that holds the larger of each dimension, anchored top left.
 /// Zoomed, that box outgrows the frame and a drag moves it; the divider
 /// belongs to the frame and stays put. `None` unless both sides are drawn.
@@ -1005,7 +1265,7 @@ fn render_swipe(
     sides: &PictureSides,
     views: &PictureViews,
     owner: &WeakEntity<ReviewApp>,
-    max_height: Pixels,
+    window_size: gpui_kit::Size<Pixels>,
     cx: &App,
 ) -> Option<AnyElement> {
     let (old, new) = sides.both()?;
@@ -1015,14 +1275,23 @@ fn render_swipe(
     let (split, viewport) = (view.split, view.viewport);
     let (width, height) = (old.width.max(new.width), old.height.max(new.height));
     let ratio = width / height;
-    let frame_width = f32::from(max_height) * ratio;
+    let max_height = f32::from(window_size.height) * zoom::FRAME_HEIGHT;
+    // Before the first paint the window stands in for the pane: wider, so
+    // at worst a picture near the bound opens cropped for one frame.
+    let pane = views
+        .painted(path)
+        .map_or(f32::from(window_size.width), |painted| painted.pane);
+    let frame_width = zoom::frame_width(max_height, ratio, pane, width);
+    let measured = Rc::new(Cell::new(pane));
     let frame = SwipeFrame {
         path: path.to_owned(),
         owner: owner.clone(),
         views: views.clone(),
     };
     let drag = views.drag(path);
-    let max_zoom = frame.fit().map(Viewport::max_zoom);
+    let limits = frame.fit().map(Viewport::limits);
+    // Zoomed out, the frame itself shrinks, from the width it really has.
+    let shown_width = frame_width.min(pane) * viewport.frame();
 
     let squares = old.squares && new.squares;
     let (old_pixels, new_pixels) = (old.pixels(), new.pixels());
@@ -1039,9 +1308,38 @@ fn render_swipe(
     // One side's picture in the picture box: the frame's size times the
     // zoom, placed so the centre in view sits at the frame's centre.
     let origin = viewport.origin();
+    let zoom = viewport.scale();
+    // An image in the picture box, at the share of the box it fills.
+    let place = |placed: Option<(&Arc<RenderImage>, [f32; 4])>| {
+        let pictures = div()
+            .absolute()
+            .left(relative(origin.0))
+            .top(relative(origin.1))
+            .size_full()
+            .children(placed.map(|(image, [left, top, width, height])| {
+                // Filled, not contained: the box and the image share a shape
+                // up to the rounding of the box's edges, and containing
+                // would centre the image by that sliver.
+                img(image.clone())
+                    .object_fit(ObjectFit::Fill)
+                    .absolute()
+                    .left(relative(left))
+                    .top(relative(top))
+                    .w(relative(width))
+                    .h(relative(height))
+            }));
+        // The box hangs from the frame's centre and takes its height from
+        // its width, so neither needs the frame's height.
+        div()
+            .absolute()
+            .left(relative(0.5))
+            .top(relative(0.5))
+            .w(relative(zoom))
+            .aspect_ratio(ratio)
+            .child(pictures)
+    };
     let side = |picture: &Picture, squares: Option<&Arc<RenderImage>>| {
-        // The image and the share of the box it fills.
-        let placed = match cut {
+        place(match cut {
             None => Some((
                 &picture.image,
                 [0., 0., picture.width / width, picture.height / height],
@@ -1062,25 +1360,7 @@ fn render_swipe(
                         )
                     })
             }
-        };
-        div()
-            .absolute()
-            .left(relative(origin.0))
-            .top(relative(origin.1))
-            .w(relative(viewport.zoom()))
-            .h(relative(viewport.zoom()))
-            .children(placed.map(|(image, [left, top, width, height])| {
-                // Filled, not contained: the box and the image share a shape
-                // up to the rounding of the box's edges, and containing
-                // would centre the image by that sliver.
-                img(image.clone())
-                    .object_fit(ObjectFit::Fill)
-                    .absolute()
-                    .left(relative(left))
-                    .top(relative(top))
-                    .w(relative(width))
-                    .h(relative(height))
-            }))
+        })
     };
 
     // One side's share of the frame, at its right or left edge. The content
@@ -1107,10 +1387,10 @@ fn render_swipe(
         let frame = frame.clone();
         Button::new(SharedString::from(format!("{}-{path}", action.label())))
             .ghost()
-            .xsmall()
+            .small()
             .icon(action.icon())
             .tooltip(action.label())
-            .disabled(!action.changes(viewport, max_zoom))
+            .disabled(!action.changes(viewport, limits))
             .on_click(move |_, _, cx| action.apply(&frame, cx))
     };
     let control = h_flex()
@@ -1123,36 +1403,43 @@ fn render_swipe(
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(muted)
+        // Over a frame as wide as the pane the frame's pointer would show
+        // between the buttons.
+        .cursor_default()
         .invisible()
         .group_hover(group.clone(), |control| control.visible())
-        // Else a press on a button would take hold of the pictures.
+        // Else a press on a button would take hold of the pictures, or
+        // start a text selection in the Diff beside them.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(button(ViewAction::ZoomOut))
         .children(frame.fit().map(|fit| {
             div()
-                .min_w(px(36.))
+                .min_w(px(40.))
                 .text_center()
                 .child(zoom::scale_label(fit * viewport.zoom()))
         }))
         .child(button(ViewAction::ZoomIn))
         .child(button(ViewAction::ResetZoom))
-        .child(button(ViewAction::ResetMove));
+        .child(button(ViewAction::ResetMove))
+        .child(button(ViewAction::Spot));
 
     let swipe = div()
         .id(group.clone())
-        .group(group)
         .relative()
         .w_full()
-        .max_w(px(frame_width))
-        .aspect_ratio(ratio)
+        .max_w(px(shown_width))
+        .max_h(px(max_height))
         .overflow_hidden()
+        // Gives the frame the pictures' height up to the cap. An aspect
+        // ratio on the frame itself would narrow it along with the cap.
+        .child(div().w_full().aspect_ratio(ratio))
         // Said at the fit size too, not left out: the Diff's own pointer
         // would show through.
-        .map(|swipe| match viewport.is_fit() {
-            true => swipe.cursor_default(),
-            false => swipe.cursor_grab(),
+        .map(|swipe| match viewport.overflows() {
+            false => swipe.cursor_default(),
+            true => swipe.cursor_grab(),
         })
         // Each side is clipped to its share of the frame: drawn whole, the
         // new picture would show through the old one's transparent pixels
@@ -1171,6 +1458,13 @@ fn render_swipe(
                 side(old, cut.and_then(|cut| cut.old.as_ref())),
             ))
         })
+        // Over both sides, whatever the divider shows of each: the place is
+        // what the spot is for.
+        .children(
+            sides
+                .lit(view)
+                .map(|(mask, fade)| faded(place(Some((&mask, [0., 0., 1., 1.]))), fade)),
+        )
         // The strip is what a press catches: the line alone is too thin to
         // aim at.
         .child(
@@ -1220,7 +1514,6 @@ fn render_swipe(
                         ),
                 ),
         )
-        .child(control)
         // Paint is where the frame's size is known: it is recorded for the
         // handlers, and decides whether the pixels are large enough to be
         // drawn as squares.
@@ -1229,14 +1522,41 @@ fn render_swipe(
                 {
                     let frame = frame.clone();
                     let held = sides.cut.as_ref().map(|cut| cut.key);
+                    let measured = measured.clone();
                     move |bounds, window, cx| {
                         let path = &frame.path;
+                        let whole = f32::from(bounds.size.width) / ratio;
+                        let shown = match f32::from(bounds.size.height) / whole {
+                            // Whole but for the rounding of the frame's edges.
+                            shown if shown > 0.995 => 1.,
+                            shown => shown,
+                        };
                         let painted = Painted {
                             bounds,
                             at: Instant::now(),
                             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
                             width,
+                            pane: measured.get(),
+                            share: viewport.frame(),
                         };
+                        // The frame was sized for another pane width.
+                        if zoom::frame_width(max_height, ratio, measured.get(), width)
+                            != frame_width
+                        {
+                            let frame = frame.clone();
+                            cx.defer(move |cx| frame.repaint(cx));
+                        }
+                        // The handlers and the next frame work with the
+                        // share painted; this frame's cut too.
+                        let sized = viewport.showing(shown);
+                        if sized != viewport {
+                            let frame = frame.clone();
+                            cx.defer(move |cx| {
+                                frame
+                                    .change(cx, |view| view.viewport = view.viewport.showing(shown))
+                            });
+                        }
+                        let viewport = sized;
                         frame
                             .views
                             .frames
@@ -1282,7 +1602,7 @@ fn render_swipe(
                 menu.item(
                     PopupMenuItem::new(action.label())
                         .icon(action.icon())
-                        .disabled(!action.changes(viewport, max_zoom))
+                        .disabled(!action.changes(viewport, limits))
                         .on_click(move |_, _, cx| action.apply(&frame, cx)),
                 )
             })
@@ -1296,20 +1616,45 @@ fn render_swipe(
     };
     Some(
         v_flex()
+            // The whole row, not the frame: the control sits at the pane's
+            // edge, and beside a narrow frame it would vanish on the way to it.
+            .group(group)
+            .relative()
             .w_full()
             .gap_1()
             .child(
+                // Side by side at the left: the control floats over the
+                // right end of this line.
                 h_flex()
                     .w_full()
-                    .max_w(px(frame_width))
-                    .justify_between()
                     .gap_3()
                     .child(caption("Before", old))
-                    .child(caption("After", new)),
+                    .child(caption("After", new))
+                    .when(view.spot == Spot::Same, |captions| {
+                        captions.child(div().text_size(px(11.)).text_color(muted).child(SAME))
+                    }),
             )
             // Wrapped like a side picture: as a direct child of the column the
             // frame's height follows the pane's width and ignores its width cap.
-            .child(div().w_full().child(swipe))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    // Ahead of the frame, which reads it in its own prepaint.
+                    .child(
+                        canvas(
+                            move |bounds, _, _| measured.set(f32::from(bounds.size.width)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full(),
+                    )
+                    .child(swipe),
+            )
+            // Last, so it paints over the frame where the two meet.
+            .child(control)
             .into_any_element(),
     )
 }
@@ -1345,7 +1690,22 @@ fn picture_caption(label: &str, picture: &Picture) -> String {
     )
 }
 
-fn render_side(label: &str, side: &PictureSide, cx: &App) -> Option<Div> {
+/// The differences map coming and going: in, held, out, once.
+fn faded(map: Div, id: ElementId) -> impl IntoElement {
+    map.with_animation(id, Animation::new(SPOT_SHOWN), |map, delta| {
+        map.opacity(spot_opacity(delta))
+    })
+}
+
+/// How much of the map shows, `delta` of its time in.
+fn spot_opacity(delta: f32) -> f32 {
+    let edge = delta.min(1. - delta) / SPOT_FADE;
+    let edge = edge.clamp(0., 1.);
+    // Eased at both ends, so neither the start nor the full map snaps in.
+    edge * edge * (3. - 2. * edge)
+}
+
+fn render_side(label: &str, side: &PictureSide, spot: Option<SideSpot>, cx: &App) -> Option<Div> {
     let muted = cx.theme().muted_foreground;
     let (caption, body) = match side {
         PictureSide::Absent => return None,
@@ -1356,7 +1716,10 @@ fn render_side(label: &str, side: &PictureSide, cx: &App) -> Option<Div> {
             let ratio = picture.width / picture.height;
             let width = picture.width.min(MAX_HEIGHT * ratio);
             (
-                picture_caption(label, picture),
+                match spot.as_ref().is_some_and(|spot| spot.same) {
+                    true => format!("{} · {SAME}", picture_caption(label, picture)),
+                    false => picture_caption(label, picture),
+                },
                 // `img` sizes itself to the picture's own pixels whenever a
                 // side is left to it, which would overflow a narrow column.
                 // The frame carries the shape instead and the image fills it.
@@ -1366,7 +1729,21 @@ fn render_side(label: &str, side: &PictureSide, cx: &App) -> Option<Div> {
                         .w_full()
                         .max_w(px(width))
                         .aspect_ratio(ratio)
-                        .child(img(picture.image.clone()).absolute().inset_0().size_full()),
+                        .overflow_hidden()
+                        .child(img(picture.image.clone()).absolute().inset_0().size_full())
+                        .children(spot.and_then(|spot| spot.mask.zip(Some(spot.reach))).map(
+                            |((mask, fade), reach)| {
+                                let map = img(mask).object_fit(ObjectFit::Fill).size_full();
+                                let placed = div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .w(relative(reach.0))
+                                    .h(relative(reach.1))
+                                    .child(map);
+                                faded(placed, fade)
+                            },
+                        )),
                 ),
             )
         }
@@ -1397,6 +1774,17 @@ mod tests {
 
     fn frame() -> Bounds<Pixels> {
         Bounds::new(point(px(100.), px(10.)), size(px(400.), px(200.)))
+    }
+
+    #[rstest]
+    #[case::at_the_start(0., 0.)]
+    #[case::half_way_in(0.075, 0.5)]
+    #[case::fully_in(0.15, 1.)]
+    #[case::held(0.5, 1.)]
+    #[case::half_way_out(0.925, 0.5)]
+    #[case::at_the_end(1., 0.)]
+    fn the_differences_map_fades_in_and_out(#[case] delta: f32, #[case] opacity: f32) {
+        assert!((spot_opacity(delta) - opacity).abs() < 1e-4);
     }
 
     #[rstest]

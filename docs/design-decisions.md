@@ -410,7 +410,9 @@ for the session, and unified shows no button.
 Decided (owner, 2026-12-31, issue 49): the swipe frame zooms and moves, so
 a small change in a big picture can be enlarged and still swept with the
 divider. Zoom in, zoom out, reset zoom and reset move sit in a control
-that appears on hover over the frame, and in the frame's context menu;
+that floats at the pane's right edge just under the file header and
+appears on hover over the picture's row (owner, 2027-01-01; before, it
+sat in the frame's corner), and in the frame's context menu;
 Cmd + wheel (Ctrl elsewhere) and a trackpad pinch zoom around the pointer,
 while a plain wheel still scrolls the review. A drag on the picture moves
 it, with a hand for a pointer; zoom and move combine and each has its own
@@ -418,17 +420,69 @@ reset. The divider belongs to the frame: zoom and move neither scale nor
 shift it. Only its line and grip drag it - this reverses the press
 anywhere in the frame that moved the divider there (2026-12-30), a gesture
 that now moves the picture. Past one to one the pixels are drawn as hard
-squares, as icon editors do, not smoothed. Assumed: zoom runs from the fit
-size up to 32 layout pixels per picture pixel; a step is 10% of the
+squares, as icon editors do, not smoothed. The frame opens on the
+whole picture, as large as the pane's width and a height of 70% of the
+window allow, so most pictures are seen at a glance and zoomed into as
+needed. Only a picture that would open as a sliver, narrower than a third
+of the pane, fills the pane's width instead, is cut at that height and is
+moved, at any zoom, to see the rest (owner, 2027-01-01; both numbers are
+his to try; before, the height stopped at half the window). Zooming out
+goes below the size the frame opens at, so a picture can be made to take
+less of the review (owner, 2027-01-02; before, zoom stopped at that
+size). Assumed: below the opening size the frame itself shrinks, from
+its left edge and still filled by the pictures, down to a tenth of its
+opening width, or to one layout pixel per picture pixel where that is
+smaller still; above it the pictures grow inside the frame, up to 32
+layout pixels per picture pixel, and the frame is no wider than that
+bound, so a small sprite does not fill the pane; a wheel or pinch zoom
+stays with the frame it began on while its events follow within 300 ms,
+since a shrinking frame leaves the pointer behind; reset zoom returns to
+the opening size from either side; a sliver opens on
+its middle, which is also where reset move returns; the two captions sit
+side by side at the left, clear of the control; a step is 10% of the
 current zoom; the control's label is the real scale, 100% being one
 picture pixel on one layout pixel; squares begin where a picture pixel
 covers two device pixels, whatever the zoom, so a small sprite the fit
 size already enlarges shows them unzoomed; an SVG and an animated picture
 stay smoothed (an SVG's raster is not the author's pixels, a still cut
 would freeze an animation); both pictures share one zoom and position,
-kept per file for the session; the picture always covers the frame, so
-there is nothing to move at the fit size; no keyboard shortcuts and no
+kept per file for the session while the frame is shown, and reset when the
+file leaves the swipe frame for the side by side pictures (owner,
+2027-01-01); the picture always covers the frame, so
+at the fit size only such a sliver moves; no keyboard shortcuts and no
 pixel grid.
+
+Decided (owner, 2027-01-01): "Spot the differences" shows for a few
+seconds where a file's two pictures differ, so the place to look at is
+found in a large picture. In the unified layout it covers the whole swipe
+frame, whatever the divider shows of each side; in the split layout it
+shows on the new picture alone. The button sits in the swipe frame's
+control and context menu, and in the file header for the side-by-side
+pictures. Decided (owner, 2027-01-02): what shows is a heat map of the
+difference pixel by pixel, on a plain field that is black in a dark theme
+and white in a light one, unchanged pixels being the field and the most
+changed ones reddish; and it shows calmly - the seven blinks of 300 ms
+of the first version were too quick to look at.
+Assumed: the map does not blink at all, since a field flashing over the
+whole picture is worse than flashing pixels: it fades in, stays and fades
+out once, four and a half seconds in all; a pixel's heat is its largest
+difference in one channel, alpha included, whatever colours the pixel
+had, and shows as one red glow (owner, 2027-01-02: an amber end for
+small changes read as the pictures' own colours): the smaller the change
+the more of the field shows through, by the root of the change - a step
+or two, which is what a re-encoded
+picture differs by nearly everywhere, stays a trace and does not flood
+the map; no halo is drawn around changed pixels - tried, it buried the
+map around the edges of changed text - so a lone changed pixel in a large
+picture is found by zooming in;
+a small picture's map is
+drawn in hard squares like the picture itself; the
+field follows the theme at the click; pixels that are invisible on
+both sides count as equal, and a picture has nothing outside its own
+size; a picture of more than four million pixels gets a coarser map, each
+cell as warm as its largest change; two pictures without a differing
+pixel say "No pixel differs" for the same time; the first frame of an
+animation is what is compared.
 
 Decided: `/` opens a search bar under the scope bar, seeded from the text
 selection when there is one (owner, 2026-11-12). It searches the scoped
