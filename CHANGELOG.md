@@ -4,6 +4,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/sassman/diffie-rs/compare/v0.7.0...v0.8.0) - 2027-01-02
+
+
+### Features
+
+- Add zoom, move and a difference heat map to the image swipe frame ([#51](https://github.com/sassman/diffie-rs/pull/51)) by @sassman in [#51](https://github.com/sassman/diffie-rs/pull/51)
+
+  A small change in a big picture was hard to review: the swipe frame
+  showed both versions, but you could not get closer, and nothing told you
+  where to look. The frame now zooms and moves, and a heat map points at
+  the pixels that changed. Closes #49.
+
+  **Zoom and move.** Cmd + wheel (Ctrl elsewhere) and a trackpad pinch
+  zoom at the pointer, a drag moves the picture, and a plain wheel still
+  scrolls the review. Past one to one, pixels are drawn as hard squares,
+  as an icon editor does. Zooming out goes below the opening size: the
+  frame shrinks, so a large picture can take less of the page. Zoom in,
+  zoom out, reset zoom and reset move sit in a small bar that floats under
+  the file header while you hover the picture's row, and in the context
+  menu. Switching a file back to the side by side pictures resets its zoom
+  and position.
+
+  **The divider is dragged by its line and grip only.** A press anywhere
+  else in the frame now moves the picture, where it used to move the
+  divider.
+
+  **Spot the differences.** A button in the bar, and in the file header
+  for side by side pictures, lays a heat map over the picture for a few
+  seconds: black where nothing changed (white in a light theme), and a red
+  glow that grows with the size of the change, whatever colour the pixel
+  had. It fades in and out once and never blinks. In unified it covers the
+  whole frame; in split it shows on the new picture only.
+
+  **The frame opens on the whole picture.** It is as large as the pane's
+  width and 80% of the window's height allow, so most pictures are seen at
+  a glance. A picture that would open as a narrow sliver fills the width
+  instead and is moved through. "Before" and "After" sit at the two ends
+  of the line above the frame.
+
+  The website's image diff clip is re-recorded to show all of this, and
+  its text describes it.
+
+  ---------
+
+
 ## [0.7.0](https://github.com/sassman/diffie-rs/compare/v0.6.2...v0.7.0) - 2026-12-31
 
 
