@@ -1623,16 +1623,19 @@ fn render_swipe(
             .w_full()
             .gap_1()
             .child(
-                // Side by side at the left: the control floats over the
-                // right end of this line.
+                // One caption at each end of the row, as the divider has
+                // one picture on each side.
                 h_flex()
                     .w_full()
+                    .justify_between()
                     .gap_3()
-                    .child(caption("Before", old))
-                    .child(caption("After", new))
-                    .when(view.spot == Spot::Same, |captions| {
-                        captions.child(div().text_size(px(11.)).text_color(muted).child(SAME))
-                    }),
+                    .child(h_flex().gap_3().child(caption("Before", old)).when(
+                        view.spot == Spot::Same,
+                        |captions| {
+                            captions.child(div().text_size(px(11.)).text_color(muted).child(SAME))
+                        },
+                    ))
+                    .child(caption("After", new)),
             )
             // Wrapped like a side picture: as a direct child of the column the
             // frame's height follows the pane's width and ignores its width cap.
